@@ -15,9 +15,20 @@ exports.startMcpHttp = exports.MCP_PATH = void 0;
  * (MCP's DNS-rebinding guidance). `GET /mcp` returns `405` — no server-initiated
  * SSE stream, every request answers with a single JSON body.
  */
-const node_crypto_1 = require("node:crypto");
-const node_http_1 = require("node:http");
+const crypto_1 = require("crypto");
+const http_1 = require("http");
 const protocol_js_1 = require("./protocol.js");
+/**
+ * Session id generator. `crypto.randomUUID` only exists from Node 14.17 on and Creator 3.8.3 ships
+ * Node 14.16 inside Electron 13, so the UUID is built from `randomBytes` here instead.
+ */
+const randomUUID = () => {
+    const bytes = (0, crypto_1.randomBytes)(16);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = bytes.toString('hex');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+};
 exports.MCP_PATH = '/mcp';
 const MAX_BODY_BYTES = 1 << 20;
 const LOOPBACK_NAMES = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -113,7 +124,7 @@ const startMcpHttp = async (ctx, options) => {
             sendJson(res, 400, (0, protocol_js_1.parseError)());
             return;
         }
-        const result = await (0, protocol_js_1.handleMessage)(parsed, ctx, serverInfo, node_crypto_1.randomUUID);
+        const result = await (0, protocol_js_1.handleMessage)(parsed, ctx, serverInfo, randomUUID);
         const headers = {};
         if (result.newSessionId !== undefined) {
             sessions.add(result.newSessionId);
@@ -125,7 +136,7 @@ const startMcpHttp = async (ctx, options) => {
         }
         sendJson(res, 200, result.body, headers);
     };
-    const server = (0, node_http_1.createServer)((req, res) => {
+    const server = (0, http_1.createServer)((req, res) => {
         void handle(req, res).catch((err) => {
             const detail = err instanceof Error ? err.message : String(err);
             if (res.headersSent)

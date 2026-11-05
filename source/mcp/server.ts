@@ -12,11 +12,23 @@
  * (MCP's DNS-rebinding guidance). `GET /mcp` returns `405` — no server-initiated
  * SSE stream, every request answers with a single JSON body.
  */
-import { randomUUID } from 'node:crypto'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { randomBytes } from 'crypto'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http'
+import type { AddressInfo } from 'net'
 import type { ToolContext } from '../tools/types.js'
 import { handleMessage, invalidRequest, parseError, type RpcResponse, type ServerInfo } from './protocol.js'
+
+/**
+ * Session id generator. `crypto.randomUUID` only exists from Node 14.17 on and Creator 3.8.3 ships
+ * Node 14.16 inside Electron 13, so the UUID is built from `randomBytes` here instead.
+ */
+const randomUUID = (): string => {
+  const bytes = randomBytes(16)
+  bytes[6] = ((bytes[6] as number) & 0x0f) | 0x40
+  bytes[8] = ((bytes[8] as number) & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
 
 export const MCP_PATH = '/mcp'
 

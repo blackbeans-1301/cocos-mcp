@@ -5,7 +5,7 @@
  * logged once with a long stack. Running the compiler over `assets/` with the project's own
  * `tsconfig.json` gives the same errors an IDE would, with file and line.
  */
-import { isAbsolute, join, resolve, sep } from 'node:path'
+import { isAbsolute, join, resolve, sep } from 'path'
 
 export interface Diagnostic {
   file: string

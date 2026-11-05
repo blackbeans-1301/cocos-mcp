@@ -5,8 +5,8 @@
  * Only the file of the selected agent is written, and only via `upsertServer` /
  * `removeServer` — other keys in that file stay untouched.
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { dirname, join } from 'path'
 import { AGENTS, hasServer, removeServer, upsertServer, type AgentSpec } from './agents.js'
 
 export interface InstallContext {
@@ -52,6 +52,20 @@ const skillsInstalled = (spec: AgentSpec, ctx: InstallContext): boolean => {
   return names.length > 0 && names.every((name) => existsSync(join(skillFolder(spec, ctx, name) as string, 'SKILL.md')))
 }
 
+/**
+ * Recursive copy. `fs.cpSync` only exists from Node 16.7 on, and Creator 3.8.3 runs Node 14 inside
+ * Electron 13, so the tree is walked here instead.
+ */
+const copyTree = (source: string, target: string): void => {
+  if (!statSync(source).isDirectory()) {
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(source, target)
+    return
+  }
+  mkdirSync(target, { recursive: true })
+  for (const entry of readdirSync(source)) copyTree(join(source, entry), join(target, entry))
+}
+
 /** Copy our skills into the agent's skills folder (replacing our own copies, touching nothing else). */
 const installSkills = (spec: AgentSpec, ctx: InstallContext): void => {
   if (!spec.skills) return
@@ -60,7 +74,7 @@ const installSkills = (spec: AgentSpec, ctx: InstallContext): void => {
     const target = skillFolder(spec, ctx, name) as string
     rmSync(target, { recursive: true, force: true })
     mkdirSync(dirname(target), { recursive: true })
-    cpSync(join(source, name), target, { recursive: true })
+    copyTree(join(source, name), target)
   }
 }
 

@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-An open **MCP server for Cocos Creator 3.8.8**. It lets AI assistants (Claude Code,
+An open **MCP server for Cocos Creator 3.8**. It lets AI assistants (Claude Code,
 Cursor, Windsurf, …) read and drive the project open in the editor over the
 [Model Context Protocol](https://modelcontextprotocol.io): inspect the scene tree,
 create and edit nodes and components, manage prefabs and assets, run scripts, and
@@ -14,7 +14,7 @@ Built by [AdsCraft](https://adscraft.app) — a playable-ads platform for Cocos
 Creator. This extension is a stand-alone tool and does not require AdsCraft.
 
 ```
-AI client  ──HTTP (127.0.0.1)──►  ccreator-mcp (in the editor)  ──►  Cocos Creator 3.8.8
+AI client  ──HTTP (127.0.0.1)──►  ccreator-mcp (in the editor)  ──►  Cocos Creator 3.8.3 – 3.8.8
    Claude Code / Cursor                /mcp endpoint                    scene · assets · build
 ```
 
@@ -26,7 +26,9 @@ AI client  ──HTTP (127.0.0.1)──►  ccreator-mcp (in the editor)  ──
 
 ## Requirements
 
-- **Cocos Creator 3.8.8** (the `editor` field pins this; other versions are not tested).
+- **Cocos Creator 3.8.3 or newer** (the `editor` field accepts `3.8.3` and up; it is developed on
+  `3.8.3` and `3.8.8`). Creator 3.8.3 ships Electron 13 / Node 14, so the build avoids `node:`
+  import specifiers and other APIs newer than Node 14.
 - Node.js 18+ for development only (the editor ships its own runtime).
 
 ## Install
@@ -234,8 +236,10 @@ below.
 
 The MCP protocol, HTTP transport and all tool schemas run under `npm test`.
 The editor-facing calls are written against the Cocos Creator 3.8 editor API and
-the engine API (`cc`), and **have not yet been exercised inside a real Creator
-3.8.8 build** by this project. When you first run it, check in this order:
+the engine API (`cc`); every tool has been exercised inside a real Creator
+**3.8.3** build (scene, node, component, prefab, asset, script, build and
+diagnostics groups) and against 3.8.8. When you first run it on another 3.8.x
+build, check in this order:
 
 1. `editor_status` and `scene_info` — confirms the server and the scene script.
 2. `node_tree` — confirms engine reads.

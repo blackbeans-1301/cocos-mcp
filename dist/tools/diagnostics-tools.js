@@ -21,7 +21,7 @@ exports.diagnosticsTools = [
             const files = ((0, types_js_1.optionalArray)(args, 'files') ?? []).filter((file) => typeof file === 'string');
             const limit = (0, types_js_1.optionalNumber)(args, 'limit');
             const result = (0, diagnostics_js_1.runDiagnostics)(ctx.bridge.projectPath(), ctx.bridge.appPath(), { files, ...(limit === undefined ? {} : { limit }) });
-            const withinMs = ((0, types_js_1.optionalNumber)(args, 'sinceMinutes') ?? 10) * 60_000;
+            const withinMs = ((0, types_js_1.optionalNumber)(args, 'sinceMinutes') ?? 10) * 60000;
             const creatorErrors = (0, editor_tools_js_1.searchLogs)({ type: 'error', pattern: 'SyntaxError|ImportException|Cannot find module|compile', limit: 5, maxChars: 400, withinMs });
             return { ...result, recentCreatorErrors: creatorErrors };
         },

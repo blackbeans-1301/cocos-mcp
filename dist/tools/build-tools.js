@@ -6,8 +6,8 @@ exports.buildTools = exports.summariseTasks = exports.MAX_WAIT_SEC = exports.mer
  * (with all its options), so raw `query-tasks-info` is huge; the tools here return a summary and
  * give the full options only through `build_options_get`.
  */
-const node_fs_1 = require("node:fs");
-const node_path_1 = require("node:path");
+const fs_1 = require("fs");
+const path_1 = require("path");
 const scene_tools_js_1 = require("./scene-tools.js");
 const types_js_1 = require("./types.js");
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -51,9 +51,9 @@ const summariseTasks = (raw) => rawTasks(raw)
 });
 exports.summariseTasks = summariseTasks;
 const tasksInfo = async (ctx) => ctx.bridge.request('builder', 'query-tasks-info');
-const outDirOf = (ctx, args, platform) => (0, node_path_1.join)((0, types_js_1.optionalString)(args, 'buildPath') ?? (0, node_path_1.join)(ctx.bridge.projectPath(), 'build'), platform);
+const outDirOf = (ctx, args, platform) => (0, path_1.join)((0, types_js_1.optionalString)(args, 'buildPath') ?? (0, path_1.join)(ctx.bridge.projectPath(), 'build'), platform);
 /** Where a task really wrote its output: `<buildPath>/<outputName>`, or `fallback` when the task does not say. */
-const taskOutDir = (task, fallback) => task && typeof task.buildPath === 'string' && typeof task.outputName === 'string' && task.outputName ? (0, node_path_1.join)(task.buildPath, task.outputName) : fallback;
+const taskOutDir = (task, fallback) => task && typeof task.buildPath === 'string' && typeof task.outputName === 'string' && task.outputName ? (0, path_1.join)(task.buildPath, task.outputName) : fallback;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 exports.buildTools = [
     {
@@ -103,7 +103,7 @@ exports.buildTools = [
                 const task = await findTask();
                 if (task && DONE.has(String(task.state))) {
                     const dir = taskOutDir(task, outDir);
-                    return { started: true, finished: true, succeeded: task.state === 'success', task, outDir: dir, hasIndexHtml: (0, node_fs_1.existsSync)((0, node_path_1.join)(dir, 'index.html')), ...(savedScene ? { savedScene } : {}) };
+                    return { started: true, finished: true, succeeded: task.state === 'success', task, outDir: dir, hasIndexHtml: (0, fs_1.existsSync)((0, path_1.join)(dir, 'index.html')), ...(savedScene ? { savedScene } : {}) };
                 }
                 await sleep(1500);
             }
@@ -139,7 +139,7 @@ exports.buildTools = [
             // The newest task for this platform (and output folder, when given) names the folder it really wrote to.
             const latest = tasks.find((task) => task.platform === platform && (!(0, types_js_1.optionalString)(args, 'buildPath') || task.buildPath === (0, types_js_1.optionalString)(args, 'buildPath')));
             const dir = taskOutDir(latest, outDir);
-            const base = { outDir: dir, hasIndexHtml: (0, node_fs_1.existsSync)((0, node_path_1.join)(dir, 'index.html')) };
+            const base = { outDir: dir, hasIndexHtml: (0, fs_1.existsSync)((0, path_1.join)(dir, 'index.html')) };
             if (error)
                 return { ...base, error };
             if (args['verbose'] === true)

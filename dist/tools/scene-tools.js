@@ -9,8 +9,8 @@ exports.sceneTools = exports.sceneList = exports.isDirty = void 0;
  * messages). Message names live in one place per tool so a Creator build that
  * differs is a one-line fix (see `README.md` › Verification).
  */
-const node_fs_1 = require("node:fs");
-const node_path_1 = require("node:path");
+const fs_1 = require("fs");
+const path_1 = require("path");
 const asset_tools_js_1 = require("./asset-tools.js");
 const types_js_1 = require("./types.js");
 const sceneCall = (ctx, method) => ctx.bridge.scene(method, []);
@@ -98,14 +98,14 @@ exports.sceneTools = [
                 await new Promise((resolve) => setTimeout(resolve, 400));
             }
             const { width, height, png } = await ctx.bridge.capture();
-            const dir = (0, node_path_1.join)(ctx.bridge.projectPath(), 'temp', 'ccreator-mcp', 'screenshots');
-            (0, node_fs_1.mkdirSync)(dir, { recursive: true });
-            const file = (0, node_path_1.join)(dir, `scene-${new Date().toISOString().replace(/[:.]/g, '-')}.png`);
-            (0, node_fs_1.writeFileSync)(file, png);
+            const dir = (0, path_1.join)(ctx.bridge.projectPath(), 'temp', 'ccreator-mcp', 'screenshots');
+            (0, fs_1.mkdirSync)(dir, { recursive: true });
+            const file = (0, path_1.join)(dir, `scene-${new Date().toISOString().replace(/[:.]/g, '-')}.png`);
+            (0, fs_1.writeFileSync)(file, png);
             // Screenshots are throwaway: keep only the latest few.
-            for (const old of (0, node_fs_1.readdirSync)(dir).filter((name) => name.endsWith('.png')).sort().slice(0, -KEEP_SCREENSHOTS)) {
+            for (const old of (0, fs_1.readdirSync)(dir).filter((name) => name.endsWith('.png')).sort().slice(0, -KEEP_SCREENSHOTS)) {
                 try {
-                    (0, node_fs_1.unlinkSync)((0, node_path_1.join)(dir, old));
+                    (0, fs_1.unlinkSync)((0, path_1.join)(dir, old));
                 }
                 catch {
                     /* already gone */
@@ -139,7 +139,7 @@ exports.sceneTools = [
             const template = (await ctx.bridge.request('asset-db', 'query-asset-info', 'db://internal/default_file_content/scene/default.scene'));
             if (!template?.file)
                 throw new Error('Default scene template not found in db://internal.');
-            const content = (0, node_fs_1.readFileSync)(template.file, 'utf8');
+            const content = (0, fs_1.readFileSync)(template.file, 'utf8');
             const created = await ctx.bridge.request('asset-db', 'create-asset', url, content);
             const uuid = created?.uuid;
             if (uuid) {

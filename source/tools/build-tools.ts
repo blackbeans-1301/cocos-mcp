@@ -3,8 +3,8 @@
  * (with all its options), so raw `query-tasks-info` is huge; the tools here return a summary and
  * give the full options only through `build_options_get`.
  */
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync } from 'fs'
+import { join } from 'path'
 import type { ToolDef, ToolContext } from './types.js'
 import { isDirty } from './scene-tools.js'
 import { optionalBoolean, optionalNumber, optionalObject, optionalString } from './types.js'

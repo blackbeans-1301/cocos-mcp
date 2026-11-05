@@ -3,7 +3,7 @@
  * Asset panel itself uses. `create` takes raw content the caller supplies; this
  * extension does not synthesise asset formats.
  */
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'fs'
 import type { ToolDef, ToolContext } from './types.js'
 import { defined, JSON_VALUE, optionalBoolean, optionalNumber, optionalObject, optionalString, requireString, ToolInputError } from './types.js'
 
@@ -276,14 +276,24 @@ export const assetTools: ToolDef[] = [
   },
   {
     name: 'asset_mkdir',
-    description: 'Create a folder at a db:// url.',
+    description: 'Create a folder at a db:// url (returns the existing folder when it is already there).',
     inputSchema: {
       type: 'object',
       properties: { url: { type: 'string', description: 'e.g. db://assets/prefabs' } },
       required: ['url'],
       additionalProperties: false,
     },
-    handler: (args, ctx) => ctx.bridge.request('asset-db', 'create-asset', requireString(args, 'url'), null),
+    handler: async (args, ctx) => {
+      const url = requireString(args, 'url')
+      // `create-asset` with null content creates a *folder*, but on a url that already exists Creator 3.8.3
+      // does not answer at all (its overwrite dialog waits for a click), which would hang the caller forever.
+      const existing = (await ctx.bridge.request('asset-db', 'query-asset-info', url)) as { isDirectory?: boolean; uuid?: string } | null
+      if (existing) {
+        if (existing.isDirectory === false) throw new Error(`"${url}" already exists and is not a folder.`)
+        return { ...existing, existed: true }
+      }
+      return ctx.bridge.request('asset-db', 'create-asset', url, null)
+    },
   },
   {
     name: 'asset_dependencies',

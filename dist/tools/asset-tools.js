@@ -6,7 +6,7 @@ exports.assetTools = exports.requireAssetInfo = exports.queryAssets = exports.sl
  * Asset panel itself uses. `create` takes raw content the caller supplies; this
  * extension does not synthesise asset formats.
  */
-const node_fs_1 = require("node:fs");
+const fs_1 = require("fs");
 const types_js_1 = require("./types.js");
 /** Accept a uuid or a db:// url (asset-db accepts either in most messages). */
 const target = (args) => {
@@ -235,12 +235,12 @@ exports.assetTools = [
         },
         handler: async (args, ctx) => {
             const file = await (0, exports.assetFile)(ctx, args);
-            if (!(0, node_fs_1.existsSync)(file) || !(0, node_fs_1.statSync)(file).isFile())
+            if (!(0, fs_1.existsSync)(file) || !(0, fs_1.statSync)(file).isFile())
                 throw new Error(`Not a file: ${file}`);
             const max = (0, types_js_1.optionalNumber)(args, 'maxBytes') ?? 1048576;
-            if ((0, node_fs_1.statSync)(file).size > max)
+            if ((0, fs_1.statSync)(file).size > max)
                 throw new Error(`File is larger than ${max} bytes; raise "maxBytes" to read it.`);
-            const buffer = (0, node_fs_1.readFileSync)(file);
+            const buffer = (0, fs_1.readFileSync)(file);
             if (buffer.includes(0))
                 throw new Error('Binary asset — not readable as text.');
             return { file, content: buffer.toString('utf8') };
@@ -260,7 +260,7 @@ exports.assetTools = [
         },
         handler: (args, ctx) => {
             const source = (0, types_js_1.requireString)(args, 'source');
-            if (!(0, node_fs_1.existsSync)(source))
+            if (!(0, fs_1.existsSync)(source))
                 throw new Error(`No such file: ${source}`);
             return ctx.bridge.request('asset-db', 'import-asset', source, (0, types_js_1.requireString)(args, 'url'), { overwrite: true });
         },
@@ -278,14 +278,25 @@ exports.assetTools = [
     },
     {
         name: 'asset_mkdir',
-        description: 'Create a folder at a db:// url.',
+        description: 'Create a folder at a db:// url (returns the existing folder when it is already there).',
         inputSchema: {
             type: 'object',
             properties: { url: { type: 'string', description: 'e.g. db://assets/prefabs' } },
             required: ['url'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => ctx.bridge.request('asset-db', 'create-asset', (0, types_js_1.requireString)(args, 'url'), null),
+        handler: async (args, ctx) => {
+            const url = (0, types_js_1.requireString)(args, 'url');
+            // `create-asset` with null content creates a *folder*, but on a url that already exists Creator 3.8.3
+            // does not answer at all (its overwrite dialog waits for a click), which would hang the caller forever.
+            const existing = (await ctx.bridge.request('asset-db', 'query-asset-info', url));
+            if (existing) {
+                if (existing.isDirectory === false)
+                    throw new Error(`"${url}" already exists and is not a folder.`);
+                return { ...existing, existed: true };
+            }
+            return ctx.bridge.request('asset-db', 'create-asset', url, null);
+        },
     },
     {
         name: 'asset_dependencies',

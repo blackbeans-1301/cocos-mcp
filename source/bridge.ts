@@ -32,7 +32,7 @@ export interface Bridge {
   setProjectSetting(pkg: string, key: string, value: unknown): Promise<void>
   /** Absolute path of the opened project. */
   projectPath(): string
-  /** Cocos Creator version, e.g. `3.8.8`. */
+  /** Cocos Creator version, e.g. `3.8.3`. */
   editorVersion(): string
   /** Install folder of the editor (`Editor.App.path`) — where its bundled `node_modules` live. */
   appPath(): string

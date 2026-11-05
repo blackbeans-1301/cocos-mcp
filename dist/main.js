@@ -9,7 +9,7 @@ exports.unload = exports.load = exports.methods = void 0;
  * to a running editor without extra steps. It can be turned off in the panel,
  * and the choice is remembered per project.
  */
-const node_os_1 = require("node:os");
+const os_1 = require("os");
 const bridge_js_1 = require("./bridge.js");
 const install_js_1 = require("./config/install.js");
 const session_js_1 = require("./mcp/session.js");
@@ -72,7 +72,7 @@ const start = async () => {
 const installContext = async () => {
     const desired = await desiredPort();
     return {
-        home: (0, node_os_1.homedir)(),
+        home: (0, os_1.homedir)(),
         projectPath: editor().Project.path,
         url: (0, session_js_1.mcpStatus)().url || `http://127.0.0.1:${desired}/mcp`,
     };

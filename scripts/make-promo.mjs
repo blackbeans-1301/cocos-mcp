@@ -50,7 +50,7 @@ const slides = {
     ${brand}
     <div style="display:flex;flex:1;align-items:center;gap:40px">
       <div style="flex:1">
-        <span class="tag">MCP server for Cocos Creator 3.8.8</span>
+        <span class="tag">MCP server for Cocos Creator 3.8</span>
         <h1 style="margin:22px 0 20px">Let AI <span class="grad">drive</span><br>your Creator project.</h1>
         <p class="lead">Scenes, nodes, components, prefabs and assets, edited by Claude Code, Cursor or Windsurf.</p>
       </div>

@@ -1,9 +1,9 @@
 {
   "compilerOptions": {
-    "target": "ES2021",
+    "target": "ES2020",
     "module": "commonjs",
     "moduleResolution": "node",
-    "lib": ["ES2021", "DOM"],
+    "lib": ["ES2020", "DOM"],
     "outDir": "dist",
     "rootDir": "source",
     "strict": true,

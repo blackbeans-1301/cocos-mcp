@@ -3,7 +3,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.editorTools = exports.searchLogs = exports.levelOf = void 0;
 const types_js_1 = require("./types.js");
 /**
- * Ring buffer of main-process output — Creator 3.8.8 has no `query-console-logs` message.
+ * Ring buffer of main-process output — Creator 3.8 has no `query-console-logs` message.
  *
  * Captured two ways, because which one sees a line depends on how Creator wires `console`:
  * the global `console` methods, and `process.stdout/stderr.write` (which also carries the
@@ -12,7 +12,7 @@ const types_js_1 = require("./types.js");
 const LOG_LIMIT = 500;
 // Kept on globalThis: an extension reload re-evaluates this module but the patches from the first load survive.
 const g = globalThis;
-const logBuffer = (g.__ccreatorLogBuffer ??= []);
+const logBuffer = (g.__ccreatorLogBuffer ?? (g.__ccreatorLogBuffer = []));
 const record = (type, message) => {
     logBuffer.push({ type, message: message.replace(/\r?\n$/, ''), time: new Date().toISOString() });
     if (logBuffer.length > LOG_LIMIT)

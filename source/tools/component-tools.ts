@@ -109,7 +109,7 @@ export const componentTools: ToolDef[] = [
   },
   {
     name: 'component_add',
-    description: 'Add a component to a node by class name.',
+    description: 'Add a component to a node by class name. If the node already has that class the reply says `alreadyPresent` instead of failing.',
     inputSchema: {
       type: 'object',
       properties: { uuid: TARGET.uuid, path: TARGET.path, type: { ...TARGET.type } },

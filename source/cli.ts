@@ -9,7 +9,7 @@
  *   node dist/cli.js --agent cursor  # only these agents (repeatable)
  *   node dist/cli.js --url http://127.0.0.1:4000/mcp
  */
-import { homedir } from 'node:os'
+import { homedir } from 'os'
 import { agentStates, configureAgent, type InstallContext } from './config/install.js'
 import { DEFAULT_MCP_PORT } from './mcp/session.js'
 

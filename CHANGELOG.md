@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.2
+
+Runs on **Cocos Creator 3.8.3** as well as 3.8.8.
+
+- `package.json`: `editor` is now `^3.8.3` (it was `^3.8.8`, which made the Extension Manager refuse to
+  install on 3.8.3).
+- 3.8.3 ships Electron 13 / Node 14, which cannot load `node:`-prefixed builtins, so every import uses the
+  bare name (`os`, `fs`, `path`, `http`, `crypto`, `net`). The `node:` specifiers made the extension's main
+  process fail to load (`Cannot find module 'node:os'`).
+- Replaced APIs that only exist in newer Node: `crypto.randomUUID` (14.17+) is built from `randomBytes`, and
+  `fs.cpSync` (16.7+) is a small recursive copy — skill installation works on 3.8.3.
+- TypeScript target is ES2020, so the shipped `dist/` holds no syntax newer than the editor's V8.
+- `asset_mkdir` returns the existing folder instead of calling `create-asset` on it: on 3.8.3 that call never
+  answers (Creator waits on an overwrite dialog) and the tool call hung forever.
+- `component_add` answers `alreadyPresent` instead of failing with the engine's "already contains the same
+  component"; `node_create` no longer aborts half-way when a component brings its own required one
+  (`cc.Canvas` adds `cc.UITransform`).
+- Verified against a real 3.8.3 editor: every tool group (editor, scene, node, component, prefab, asset,
+  script, build, diagnostics) was exercised, including the Scene-view screenshot and a web-mobile build.
+
 ## 0.1.1
 
 Fixes found by running every tool against a real project.

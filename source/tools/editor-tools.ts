@@ -10,7 +10,7 @@ import type { ToolDef, ToolContext } from './types.js'
 import { ToolInputError, JSON_VALUE, defined, optionalArray, optionalBoolean, optionalEnum, optionalNumber, optionalString, requireString } from './types.js'
 
 /**
- * Ring buffer of main-process output — Creator 3.8.8 has no `query-console-logs` message.
+ * Ring buffer of main-process output — Creator 3.8 has no `query-console-logs` message.
  *
  * Captured two ways, because which one sees a line depends on how Creator wires `console`:
  * the global `console` methods, and `process.stdout/stderr.write` (which also carries the

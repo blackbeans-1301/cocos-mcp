@@ -11,7 +11,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
  *   node dist/cli.js --agent cursor  # only these agents (repeatable)
  *   node dist/cli.js --url http://127.0.0.1:4000/mcp
  */
-const node_os_1 = require("node:os");
+const os_1 = require("os");
 const install_js_1 = require("./config/install.js");
 const session_js_1 = require("./mcp/session.js");
 const args = process.argv.slice(2);
@@ -25,7 +25,7 @@ const port = valueOf('--port') ?? process.env['CCREATOR_MCP_PORT'] ?? String(ses
 const url = valueOf('--url') ?? `http://127.0.0.1:${port}/mcp`;
 const wanted = allValues('--agent');
 const mode = has('--remove') ? 'remove' : 'add';
-const ctx = { home: (0, node_os_1.homedir)(), projectPath: process.cwd(), url };
+const ctx = { home: (0, os_1.homedir)(), projectPath: process.cwd(), url };
 const format = (state) => {
     const mark = state.configured ? '✓ configured' : state.installed ? '· detected' : '  not found';
     return `  ${mark.padEnd(13)} ${state.name.padEnd(20)} ${state.file}`;

@@ -1,6 +1,6 @@
 {
   "name": "ccreator-mcp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "title": "i18n:ccreator-mcp.title",
   "package_version": 2,
   "description": "i18n:ccreator-mcp.description",
@@ -24,7 +24,7 @@
   "private": true,
   "type": "commonjs",
   "main": "./dist/main.js",
-  "editor": "^3.8.8",
+  "editor": "^3.8.3",
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",

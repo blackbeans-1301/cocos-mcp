@@ -91,6 +91,25 @@ test('asset_refresh defaults to db://assets', async () => {
   assert.deepEqual(calls.at(-1), { pkg: 'asset-db', message: 'refresh-asset', args: ['db://assets'] })
 })
 
+test('asset_mkdir returns an existing folder instead of calling create-asset on it', async () => {
+  // Creator 3.8.3 never answers `create-asset` for a url that already exists (an overwrite dialog waits for a
+  // click), so the tool has to look first.
+  const existing = { uuid: 'dir-1', url: 'db://assets/data', isDirectory: true }
+  const { calls, ctx } = fake({ 'asset-db/query-asset-info': existing })
+  assert.deepEqual(ok(await callTool('asset_mkdir', { url: 'db://assets/data' }, ctx)), { ...existing, existed: true })
+  assert.ok(!calls.some((c) => c.message === 'create-asset'))
+})
+
+test('asset_mkdir creates a missing folder and refuses a file url', async () => {
+  const { calls, ctx } = fake({ 'asset-db/query-asset-info': null, 'asset-db/create-asset': { uuid: 'dir-2', isDirectory: true } })
+  assert.deepEqual(ok(await callTool('asset_mkdir', { url: 'db://assets/new' }, ctx)), { uuid: 'dir-2', isDirectory: true })
+  assert.deepEqual(calls.at(-1), { pkg: 'asset-db', message: 'create-asset', args: ['db://assets/new', null] })
+
+  const file = fake({ 'asset-db/query-asset-info': { uuid: 'f1', isDirectory: false } })
+  assert.match(failed(await callTool('asset_mkdir', { url: 'db://assets/a.png' }, file.ctx)), /not a folder/)
+  assert.ok(!file.calls.some((c) => c.message === 'create-asset'))
+})
+
 test('asset_meta_set deep-merges userData, saves the .meta and re-imports', async () => {
   const meta = { ver: '1', importer: 'image', userData: { type: 'sprite-frame', compress: { enabled: false, quality: 80 } }, subMetas: {} }
   const { calls, ctx } = fake({ 'asset-db/query-asset-info': { uuid: 'u1', url: 'db://assets/a.png' }, 'asset-db/query-asset-meta': meta })

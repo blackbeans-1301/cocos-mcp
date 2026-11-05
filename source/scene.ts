@@ -256,7 +256,7 @@ const buildNode = (spec: Any, parent: Any): Any => {
   if (typeof spec.layer === 'number') node.layer = spec.layer
   else if (parent !== scene()) node.layer = parent.layer
   for (const type of (spec.components as string[] | undefined) ?? []) {
-    if (!addComponentTo(node, type)) fail(`Unknown component type "${type}".`)
+    if (addComponentTo(node, type) === 'unknown') fail(`Unknown component type "${type}".`)
   }
   for (const child of (spec.children as Any[] | undefined) ?? []) buildNode(child, node)
   return node
@@ -484,8 +484,11 @@ export const methods = {
     const [options = {}] = args
     const node = resolveNode(options)
     if (typeof options.type !== 'string') fail('Provide "type".')
-    if (!addComponentTo(node, options.type)) fail(`Unknown component type "${options.type}".`)
-    return nodeDump(node)
+    const added = addComponentTo(node, options.type)
+    if (added === 'unknown') fail(`Unknown component type "${options.type}".`)
+    const dump = nodeDump(node) as Record<string, unknown>
+    // Adding a class the node already has would be an engine error; say it was already there instead.
+    return added === 'present' ? { ...dump, alreadyPresent: options.type } : dump
   },
 
   removeComponent(args: Any[] = []) {
@@ -566,13 +569,18 @@ export const methods = {
   },
 }
 
-/** Register a component class by name (`cc.js.getClassByName`). */
-const addComponentTo = (node: Any, type: string): boolean => {
+/**
+ * Add the component class registered as `type`. Returns `unknown` when no such class exists and `present` when the
+ * node already has one: Creator's `addComponent` throws on a duplicate and some components (cc.Canvas) come with
+ * their required ones (cc.UITransform), so a node silently gets a second UITransform error mid-build.
+ */
+const addComponentTo = (node: Any, type: string): 'added' | 'present' | 'unknown' => {
   const C = cc()
   const klass = C.js.getClassByName(type)
-  if (typeof klass !== 'function') return false
+  if (typeof klass !== 'function') return 'unknown'
+  if (node.getComponent(klass)) return 'present'
   node.addComponent(klass)
-  return true
+  return 'added'
 }
 
 /** Convert an engine value to JSON-safe data (Vec3/Color/… → plain objects). */

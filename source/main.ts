@@ -6,7 +6,7 @@
  * to a running editor without extra steps. It can be turned off in the panel,
  * and the choice is remembered per project.
  */
-import { homedir } from 'node:os'
+import { homedir } from 'os'
 import { createBridge, EXTENSION_NAME } from './bridge.js'
 import { agentStates, configureAgent, type InstallContext } from './config/install.js'
 import { DEFAULT_MCP_PORT, mcpStatus, startMcp, stopMcp } from './mcp/session.js'

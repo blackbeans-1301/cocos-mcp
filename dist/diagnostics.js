@@ -8,15 +8,15 @@ exports.runDiagnostics = void 0;
  * logged once with a long stack. Running the compiler over `assets/` with the project's own
  * `tsconfig.json` gives the same errors an IDE would, with file and line.
  */
-const node_path_1 = require("node:path");
+const path_1 = require("path");
 // Reused between calls so a re-check after a small edit only redoes what changed.
 let lastProgram;
-const normal = (path) => (0, node_path_1.resolve)(path).toLowerCase();
+const normal = (path) => (0, path_1.resolve)(path).toLowerCase();
 /** `db://assets/a/B.ts`, a project-relative path or an absolute one → absolute, comparable form. */
-const toFile = (projectPath, ref) => normal(ref.startsWith('db://') ? (0, node_path_1.join)(projectPath, ref.slice('db://'.length)) : (0, node_path_1.isAbsolute)(ref) ? ref : (0, node_path_1.join)(projectPath, ref));
+const toFile = (projectPath, ref) => normal(ref.startsWith('db://') ? (0, path_1.join)(projectPath, ref.slice('db://'.length)) : (0, path_1.isAbsolute)(ref) ? ref : (0, path_1.join)(projectPath, ref));
 const runDiagnostics = (projectPath, appPath, options = {}) => {
-    const ts = require((0, node_path_1.join)(appPath, 'node_modules', 'typescript'));
-    const configPath = (0, node_path_1.join)(projectPath, 'tsconfig.json');
+    const ts = require((0, path_1.join)(appPath, 'node_modules', 'typescript'));
+    const configPath = (0, path_1.join)(projectPath, 'tsconfig.json');
     if (!ts.sys.fileExists(configPath))
         throw new Error(`No tsconfig.json in ${projectPath} — open the project in Creator once so it generates one.`);
     const read = ts.readConfigFile(configPath, ts.sys.readFile);
@@ -25,7 +25,7 @@ const runDiagnostics = (projectPath, appPath, options = {}) => {
     const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, projectPath);
     const program = ts.createProgram({ rootNames: parsed.fileNames, options: { ...parsed.options, noEmit: true }, oldProgram: lastProgram });
     lastProgram = program;
-    const assets = normal((0, node_path_1.join)(projectPath, 'assets')) + node_path_1.sep;
+    const assets = normal((0, path_1.join)(projectPath, 'assets')) + path_1.sep;
     const wanted = options.files?.length ? new Set(options.files.map((ref) => toFile(projectPath, ref))) : null;
     const sources = program.getSourceFiles().filter((file) => {
         const name = normal(file.fileName);
@@ -36,7 +36,7 @@ const runDiagnostics = (projectPath, appPath, options = {}) => {
         for (const diagnostic of [...program.getSyntacticDiagnostics(file), ...program.getSemanticDiagnostics(file)]) {
             const { line, character } = file.getLineAndCharacterOfPosition(diagnostic.start ?? 0);
             items.push({
-                file: file.fileName.slice(projectPath.length + 1).split(node_path_1.sep).join('/'),
+                file: file.fileName.slice(projectPath.length + 1).split(path_1.sep).join('/'),
                 line: line + 1,
                 column: character + 1,
                 code: diagnostic.code,

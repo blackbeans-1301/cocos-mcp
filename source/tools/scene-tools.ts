@@ -6,8 +6,8 @@
  * messages). Message names live in one place per tool so a Creator build that
  * differs is a one-line fix (see `README.md` › Verification).
  */
-import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from 'fs'
+import { join } from 'path'
 import type { ToolDef, ToolContext } from './types.js'
 import { queryAssets } from './asset-tools.js'
 import { defined, optionalString, requireString, ToolInputError } from './types.js'

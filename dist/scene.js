@@ -260,7 +260,7 @@ const buildNode = (spec, parent) => {
     else if (parent !== scene())
         node.layer = parent.layer;
     for (const type of spec.components ?? []) {
-        if (!addComponentTo(node, type))
+        if (addComponentTo(node, type) === 'unknown')
             fail(`Unknown component type "${type}".`);
     }
     for (const child of spec.children ?? [])
@@ -491,9 +491,12 @@ exports.methods = {
         const node = resolveNode(options);
         if (typeof options.type !== 'string')
             fail('Provide "type".');
-        if (!addComponentTo(node, options.type))
+        const added = addComponentTo(node, options.type);
+        if (added === 'unknown')
             fail(`Unknown component type "${options.type}".`);
-        return nodeDump(node);
+        const dump = nodeDump(node);
+        // Adding a class the node already has would be an engine error; say it was already there instead.
+        return added === 'present' ? { ...dump, alreadyPresent: options.type } : dump;
     },
     removeComponent(args = []) {
         const [options = {}] = args;
@@ -573,14 +576,20 @@ exports.methods = {
         return plain(await fn(cc(), options.args ?? null));
     },
 };
-/** Register a component class by name (`cc.js.getClassByName`). */
+/**
+ * Add the component class registered as `type`. Returns `unknown` when no such class exists and `present` when the
+ * node already has one: Creator's `addComponent` throws on a duplicate and some components (cc.Canvas) come with
+ * their required ones (cc.UITransform), so a node silently gets a second UITransform error mid-build.
+ */
 const addComponentTo = (node, type) => {
     const C = cc();
     const klass = C.js.getClassByName(type);
     if (typeof klass !== 'function')
-        return false;
+        return 'unknown';
+    if (node.getComponent(klass))
+        return 'present';
     node.addComponent(klass);
-    return true;
+    return 'added';
 };
 /** Convert an engine value to JSON-safe data (Vec3/Color/… → plain objects). */
 const plain = (value, depth = 0) => {
