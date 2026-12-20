@@ -5,7 +5,7 @@
  */
 import type { ToolDef, ToolContext } from './types.js'
 import { queryAssets, requireAssetInfo } from './asset-tools.js'
-import { defined, optionalArray, optionalString, requireString, ToolInputError } from './types.js'
+import { defined, MODE, resultMode, optionalArray, optionalString, requireString, ToolInputError } from './types.js'
 
 const VEC3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: '[x, y, z]' }
 
@@ -72,6 +72,7 @@ export const prefabTools: ToolDef[] = [
       type: 'object',
       properties: {
         uuid: { type: 'string', description: 'Prefab asset uuid.' },
+        mode: MODE,
         parentUuid: { type: 'string' },
         parentPath: { type: 'string' },
         position: VEC3,
@@ -82,6 +83,7 @@ export const prefabTools: ToolDef[] = [
     handler: (args, ctx) =>
       ctx.bridge.scene('instantiatePrefab', [
         defined({
+          ...resultMode(args),
           uuid: requireString(args, 'uuid'),
           parentUuid: optionalString(args, 'parentUuid'),
           parentPath: optionalString(args, 'parentPath'),

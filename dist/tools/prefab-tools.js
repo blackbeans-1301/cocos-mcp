@@ -68,6 +68,7 @@ exports.prefabTools = [
             type: 'object',
             properties: {
                 uuid: { type: 'string', description: 'Prefab asset uuid.' },
+                mode: types_js_1.MODE,
                 parentUuid: { type: 'string' },
                 parentPath: { type: 'string' },
                 position: VEC3,
@@ -77,6 +78,7 @@ exports.prefabTools = [
         },
         handler: (args, ctx) => ctx.bridge.scene('instantiatePrefab', [
             (0, types_js_1.defined)({
+                ...(0, types_js_1.resultMode)(args),
                 uuid: (0, types_js_1.requireString)(args, 'uuid'),
                 parentUuid: (0, types_js_1.optionalString)(args, 'parentUuid'),
                 parentPath: (0, types_js_1.optionalString)(args, 'parentPath'),

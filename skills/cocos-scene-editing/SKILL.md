@@ -9,9 +9,10 @@ Assumes `ccreator-mcp` was read (preflight done, addressing and value formats kn
 
 ## Reading the scene
 
-- `node_tree` for the shape; `node_get` for one node (transform, active, components).
+- Use `node_get` for one node. For children use `node_tree` scoped to their parent.
+  The default page includes the root and one level of children. Use `childCount` to choose where to descend.
 - `node_find` by `name` (exact or substring) and/or `component` to locate things. If it returns more than one
-  match, do not act on the first: pick by path or ask.
+  match, pick by path and uuid. Check `hasMore` before assuming a match is unique.
 - `selection_get` shows what the user has selected in the editor, useful for "this node" / "the selected one".
   `selection_set` highlights nodes for the user after you create or change them.
 

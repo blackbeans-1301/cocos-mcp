@@ -48,8 +48,9 @@ confirm, and tell the user the old and new values.
 
 ## Undo
 
-`editor_undo` / `editor_redo` step through scene edits; each tool call (and each call inside `batch`) is one
-step, so to roll back a 5-call edit, undo five times and check with `node_tree`. Asset operations (create,
+`editor_undo` / `editor_redo` step through scene edits. A `batch` with `groupUndo: true` or a
+`component_set_properties` call has one undo step. Ordinary batch edits have separate steps.
+Verify the target after undoing. Asset operations (create,
 move, delete) are **not** undone this way. Undo them explicitly (e.g. `asset_move` back).
 
 ## Reporting

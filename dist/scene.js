@@ -315,24 +315,68 @@ const coerce = (current, value) => {
     return value;
 };
 const componentTypes = (node) => node.components.map((component) => cc().js.getClassName(component)).filter(Boolean);
-const nodeDump = (node, includeComponents = true) => ({
-    uuid: uuidOf(node),
-    name: node.name,
-    path: pathOf(node),
-    active: node.active,
-    activeInHierarchy: node.activeInHierarchy,
-    layer: node.layer,
+const transform = (node) => ({
     position: { x: node.position.x, y: node.position.y, z: node.position.z },
     rotation: { x: node.eulerAngles.x, y: node.eulerAngles.y, z: node.eulerAngles.z },
     scale: { x: node.scale.x, y: node.scale.y, z: node.scale.z },
+});
+const nodeRef = (node) => ({ uuid: uuidOf(node), path: pathOf(node) });
+const nodeDump = (node, includeComponents = true, includeTransform = true) => ({
+    ...nodeRef(node),
+    name: node.name,
+    active: node.active,
+    activeInHierarchy: node.activeInHierarchy,
+    layer: node.layer,
+    ...(includeTransform ? transform(node) : {}),
     childCount: visibleChildren(node).length,
     ...(includeComponents ? { components: componentTypes(node) } : {}),
 });
-const tree = (node, depth, maxDepth, includeComponents) => {
-    const out = nodeDump(node, includeComponents);
+const editResult = (node, options) => options.mode === 'full' ? nodeDump(node) : nodeRef(node);
+const tree = (node, depth, maxDepth, options) => {
+    const out = nodeDump(node, options.includeComponents !== false, options.includeTransform !== false);
     out['children'] =
-        depth >= maxDepth ? [] : visibleChildren(node).map((child) => tree(child, depth + 1, maxDepth, includeComponents));
+        depth >= maxDepth ? [] : visibleChildren(node).map((child) => tree(child, depth + 1, maxDepth, options));
     return out;
+};
+/** Offsets count matches, not visited nodes. Stop at the first extra match and never dump skipped nodes. */
+const queryNodes = (options, search) => {
+    const root = options.uuid || options.path ? resolveNode(options) : scene();
+    const full = options.mode === 'full';
+    const legacy = full && options.maxNodes === undefined && options.cursor === undefined;
+    const maxDepth = options.maxDepth ?? (search ? Infinity : full ? 6 : 1);
+    if (legacy && !search)
+        return tree(root, 0, maxDepth, options);
+    const limit = legacy ? Infinity : options.maxNodes ?? 50;
+    const cursor = options.cursor ?? 0;
+    const nodes = [];
+    let skipped = 0;
+    const visit = (node, depth) => {
+        if ((!options.name || node.name.includes(options.name)) &&
+            (!options.component || componentTypes(node).includes(options.component))) {
+            if (skipped < cursor)
+                skipped++;
+            else {
+                if (nodes.length >= limit)
+                    return true;
+                nodes.push(full ? nodeDump(node, options.includeComponents !== false, options.includeTransform !== false) : {
+                    ...nodeRef(node),
+                    name: node.name,
+                    childCount: visibleChildren(node).length,
+                    ...(options.includeComponents === false ? {} : { components: componentTypes(node) }),
+                    ...(options.includeTransform ? transform(node) : {}),
+                });
+            }
+        }
+        if (depth < maxDepth) {
+            for (const child of node.children) {
+                if (!isEditorInternal(child) && visit(child, depth + 1))
+                    return true;
+            }
+        }
+        return false;
+    };
+    const hasMore = visit(root, 0);
+    return legacy ? nodes : { nodes, hasMore, ...(hasMore ? { nextCursor: cursor + nodes.length } : {}) };
 };
 const findComponent = (node, type, index) => {
     const matches = node.components.filter((component) => cc().js.getClassName(component) === type);
@@ -361,43 +405,89 @@ const assertProperty = (target, property, label, hint = 'Use component_dump to l
 // ---------------------------------------------------------------------------
 function load() { }
 function unload() { }
+const setProperty = async (component, type, property, value) => {
+    const label = `Component "${type}"`;
+    const { owner, key, elementCtor } = walkPath(component, property, label);
+    owner[key] = await toEngine(owner, key, value, `${label} › ${property}`, elementCtor);
+    return { owner, key };
+};
 exports.methods = {
+    /** Resolve every target and its actual parent together, even when sibling names collide. */
+    undoTargets(args = []) {
+        const targets = new Set();
+        for (const spec of args) {
+            const refs = [spec, { uuid: spec.parentUuid, path: spec.parentPath }];
+            for (const ref of refs) {
+                if (!ref.uuid && !ref.path)
+                    continue;
+                try {
+                    const node = resolveNode(ref);
+                    targets.add(uuidOf(node));
+                    if (node.parent)
+                        targets.add(uuidOf(node.parent));
+                }
+                catch {
+                    // A missing target is reported in execution order by the command itself.
+                }
+            }
+        }
+        if (!targets.size)
+            targets.add(uuidOf(scene()));
+        return [...targets];
+    },
+    /** Only operations with stable targets are eligible. No arbitrary method dispatch. */
+    async runBatch(args = []) {
+        const [{ commands, stopOnError, summary }] = args;
+        const allowed = {
+            nodeTree: exports.methods.nodeTree, findNodes: exports.methods.findNodes, getNode: exports.methods.getNode,
+            listComponents: exports.methods.listComponents, getComponentProperty: exports.methods.getComponentProperty,
+            setNodeTransform: exports.methods.setNodeTransform, setComponentProperty: exports.methods.setComponentProperty,
+            setComponentProperties: exports.methods.setComponentProperties,
+        };
+        const results = [];
+        for (const { method, options, error } of commands) {
+            try {
+                if (error)
+                    fail(error);
+                if (!Object.prototype.hasOwnProperty.call(allowed, method))
+                    fail('Unsupported batch operation.');
+                const result = await allowed[method]([options]);
+                if (method === 'setComponentProperties' && result.error)
+                    fail(result.error);
+                results.push(summary ? { ok: true } : { ok: true, result });
+            }
+            catch (err) {
+                results.push({ ok: false, error: err instanceof Error ? err.message : String(err) });
+                if (stopOnError)
+                    break;
+            }
+        }
+        return results;
+    },
     sceneInfo() {
         const s = scene();
         return { name: s.name, uuid: uuidOf(s), childCount: visibleChildren(s).length };
     },
     nodeTree(args = []) {
-        const [options = {}] = args;
-        const maxDepth = typeof options.maxDepth === 'number' ? options.maxDepth : 6;
-        const includeComponents = options.includeComponents !== false;
-        const root = options.uuid || options.path ? resolveNode(options) : scene();
-        return tree(root, 0, maxDepth, includeComponents);
+        return queryNodes(args[0] ?? {}, false);
     },
     findNodes(args = []) {
-        const [query = {}] = args;
-        const matches = [];
-        walk(scene(), (node) => {
-            const nameHit = !query.name || node.name === query.name || node.name.includes(query.name);
-            const typeHit = !query.component || componentTypes(node).includes(query.component);
-            if (nameHit && typeHit)
-                matches.push(nodeDump(node));
-            return false;
-        });
-        return matches;
+        return queryNodes(args[0] ?? {}, true);
     },
     getNode(args = []) {
         return nodeDump(resolveNode(args[0] ?? {}));
     },
     createNode(args = []) {
         const [options = {}] = args;
-        return nodeDump(buildNode(options, resolveParent(options)));
+        return editResult(buildNode(options, resolveParent(options)), options);
     },
     /** Create a whole subtree in one call: `{name, components, position, children: [...]}` under a parent. */
     createNodeTree(args = []) {
         const [options = {}] = args;
         if (!options.tree || typeof options.tree !== 'object')
             fail('Provide "tree".');
-        return tree(buildNode(options.tree, resolveParent(options)), 0, 99, true);
+        const root = buildNode(options.tree, resolveParent(options));
+        return options.mode === 'full' ? tree(root, 0, 99, options) : nodeRef(root);
     },
     /** Prefab link of a node: the prefab asset and the root of the instance it belongs to. */
     getPrefabInfo(args = []) {
@@ -413,7 +503,7 @@ exports.methods = {
         if (typeof options.index !== 'number')
             fail('Provide a numeric "index".');
         node.setSiblingIndex(options.index);
-        return nodeDump(node);
+        return editResult(node, options);
     },
     deleteNode(args = []) {
         const node = resolveNode(args[0] ?? {});
@@ -431,7 +521,7 @@ exports.methods = {
         clone.parent = source.parent;
         if (options.name)
             clone.name = options.name;
-        return nodeDump(clone);
+        return editResult(clone, options);
     },
     renameNode(args = []) {
         const [options = {}] = args;
@@ -439,7 +529,7 @@ exports.methods = {
         if (typeof options.name !== 'string' || options.name === '')
             fail('Provide "name".');
         node.name = options.name;
-        return nodeDump(node);
+        return editResult(node, options);
     },
     setNodeTransform(args = []) {
         const [options = {}] = args;
@@ -455,7 +545,7 @@ exports.methods = {
             node.active = options.active;
         if (typeof options.layer === 'number')
             node.layer = options.layer;
-        return nodeDump(node);
+        return editResult(node, options);
     },
     setNodeParent(args = []) {
         const [options = {}] = args;
@@ -468,7 +558,7 @@ exports.methods = {
                 fail('Cannot make a node a child of itself or of its own descendant.');
         }
         node.setParent(parent, options.keepWorldTransform === true);
-        return nodeDump(node);
+        return editResult(node, options);
     },
     async setNodeProperty(args = []) {
         const [options = {}] = args;
@@ -477,7 +567,7 @@ exports.methods = {
             fail('Provide "property".');
         assertProperty(node, options.property, `Node "${node.name}"`, 'Node properties are name, active, layer, mobility, … — see node_get; component properties are set with component_set_property.');
         node[options.property] = coerce(node[options.property], await resolveRefs(looseJson(options.value, undefined, node[options.property])));
-        return nodeDump(node);
+        return editResult(node, options);
     },
     listComponents(args = []) {
         const node = resolveNode(args[0] ?? {});
@@ -494,7 +584,7 @@ exports.methods = {
         const added = addComponentTo(node, options.type);
         if (added === 'unknown')
             fail(`Unknown component type "${options.type}".`);
-        const dump = nodeDump(node);
+        const dump = editResult(node, options);
         // Adding a class the node already has would be an engine error; say it was already there instead.
         return added === 'present' ? { ...dump, alreadyPresent: options.type } : dump;
     },
@@ -503,6 +593,8 @@ exports.methods = {
         const node = resolveNode(options);
         const component = findComponent(node, options.type, options.index);
         component.destroy();
+        if (options.mode !== 'full')
+            return nodeRef(node);
         // destroy() is deferred to the end of the frame, so `node.components` still lists it — drop it from the reply.
         const dump = nodeDump(node);
         const remaining = node.components.filter((c) => c !== component);
@@ -524,10 +616,24 @@ exports.methods = {
         const component = findComponent(node, options.type, options.index);
         if (typeof options.property !== 'string')
             fail('Provide "property".');
-        const label = `Component "${options.type}"`;
-        const { owner, key, elementCtor } = walkPath(component, options.property, label);
-        owner[key] = await toEngine(owner, key, options.value, `${label} › ${options.property}`, elementCtor);
-        return { type: options.type, property: options.property, value: plain(owner[key]) };
+        const { owner, key } = await setProperty(component, options.type, options.property, options.value);
+        return options.mode === 'full' ? { type: options.type, property: options.property, value: plain(owner[key]) } : ok();
+    },
+    async setComponentProperties(args = []) {
+        const [options = {}] = args;
+        const component = findComponent(resolveNode(options), options.type, options.index);
+        const applied = [];
+        for (const [property, value] of Object.entries(options.properties)) {
+            try {
+                await setProperty(component, options.type, property, value);
+                applied.push(property);
+            }
+            catch (err) {
+                // Return the failure as data so the bridge can commit the undo record for previous edits.
+                return { ok: false, error: `Failed on "${property}": ${err instanceof Error ? err.message : String(err)} (applied before it: ${applied.join(', ') || 'none'})` };
+            }
+        }
+        return { ok: true, applied };
     },
     async callComponentMethod(args = []) {
         const [options = {}] = args;
@@ -564,7 +670,7 @@ exports.methods = {
         parent.addChild(node);
         if (options.position)
             node.setPosition(vec(options.position, C.Vec3));
-        return nodeDump(node);
+        return editResult(node, options);
     },
     /** Escape hatch: evaluate JavaScript in the engine runtime with `cc` in scope. */
     async evalScript(args = []) {

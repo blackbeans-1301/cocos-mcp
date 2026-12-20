@@ -13,7 +13,7 @@
  * function directly with a fake bridge.
  */
 import type { ToolContext } from '../tools/types.js'
-import { TOOLS, ToolInputError, callTool } from '../tools/index.js'
+import { visibleTools, ToolInputError, callTool } from '../tools/index.js'
 
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const
 export const LATEST_PROTOCOL_VERSION = PROTOCOL_VERSIONS[0]
@@ -68,10 +68,7 @@ const negotiateProtocolVersion = (params: unknown): string => {
 }
 
 const INSTRUCTIONS =
-  'ccreator-mcp drives the open Cocos Creator project. Start with `editor_status` and `scene_info` ' +
-  'to see what is open, `node_tree` to read the hierarchy, then use the node/component/prefab/asset tools. ' +
-  '`scene_script` and `editor_script` are escape hatches that run arbitrary JavaScript inside the engine ' +
-  'and the editor respectively — prefer the typed tools, they validate input and are safer.'
+  'Check editor_status once. Use node_find or a shallow node_tree, then node_get for detail. Target nodes by uuid or scene-relative path. Prefer typed tools over arbitrary scripts. Use manage_tools for hidden groups.'
 
 export const handleMessage = async (
   raw: unknown,
@@ -104,7 +101,7 @@ export const handleMessage = async (
     case 'tools/list':
       return {
         body: success(id, {
-          tools: TOOLS.map((tool) => ({
+          tools: visibleTools(ctx).map((tool) => ({
             name: tool.name,
             description: tool.description,
             inputSchema: tool.inputSchema,
@@ -120,7 +117,7 @@ export const handleMessage = async (
         if ('toolError' in called) {
           return { body: success(id, { content: [{ type: 'text', text: called.toolError }], isError: true }) }
         }
-        return { body: success(id, { content: [{ type: 'text', text: JSON.stringify(called.result ?? null, null, 2) }] }) }
+        return { body: success(id, { content: [{ type: 'text', text: JSON.stringify(called.result ?? null) }] }) }
       } catch (err) {
         if (err instanceof ToolInputError) return { body: failure(id, INVALID_PARAMS, err.message) }
         throw err

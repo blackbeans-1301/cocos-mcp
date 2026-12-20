@@ -265,19 +265,13 @@ test('component_dump flattens the editor dump into settable values', async () =>
   assert.equal(dumpProperty('x', { type: 'Number', value: null }).value, null)
 })
 
-test('component_set_properties applies in order and reports where it stopped', async () => {
-  const seen = []
-  const { ctx } = fake({
-    'scene-script/setComponentProperty': (args) => {
-      if (args[0].property === 'bad') throw new Error('no such property')
-      seen.push(args[0].property)
-      return {}
-    },
+test('component_set_properties sends all values in one scene request', async () => {
+  const { ctx, calls } = fake({
+    'scene-script/setComponentProperties': { ok: true, applied: ['a', 'b'] },
   })
-  assert.deepEqual(ok(await callTool('component_set_properties', { path: 'Canvas', type: 'X', properties: { a: 1, b: 2 } }, ctx)), { ok: true, applied: ['a', 'b'] })
-  const message = failed(await callTool('component_set_properties', { path: 'Canvas', type: 'X', properties: { c: 1, bad: 2, d: 3 } }, ctx))
-  assert.match(message, /Failed on "bad".*applied before it: c/)
-  assert.ok(!seen.includes('d'))
+  const args = { path: 'Canvas', type: 'X', properties: { a: 1, b: 2 } }
+  ok(await callTool('component_set_properties', args, ctx))
+  assert.deepEqual(calls, [{ pkg: 'scene-script', message: 'setComponentProperties', args: [args] }])
 })
 
 test('batch runs calls in order, stops on failure by default, and refuses nesting', async () => {

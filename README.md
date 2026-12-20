@@ -18,7 +18,7 @@ AI client  ──HTTP (127.0.0.1)──►  ccreator-mcp (in the editor)  ──
    Claude Code / Cursor                /mcp endpoint                    scene · assets · build
 ```
 
-- **72 tools** across editor, scene, node, component, prefab, asset, script, build and diagnostics groups.
+- **73 tools** for editing, inspection, builds, diagnostics, batching and session configuration.
 - **Streamable HTTP** on `http://127.0.0.1:3945/mcp` — attaches to a running editor.
 - **Zero runtime dependencies** — the MCP protocol and the HTTP transport are a
   small hand-written subset, so nothing extra is bundled into the editor.
@@ -109,6 +109,73 @@ shows the port actually in use.
 shows whether the server is running, the endpoint, the tool count, and lets you
 turn the server on/off, change the port, copy a ready-to-paste client config,
 configure your coding agents, and restart the server.
+
+## Compact responses and migration from 0.1
+
+The default endpoint uses compact JSON and short results. Clients that rely on the old result
+shapes can connect to `http://127.0.0.1:3945/mcp?mode=full` or pass `"mode":"full"` on an
+individual tool that supports it. An explicit tool argument overrides the session default.
+
+### Scene queries
+
+| Call | Result |
+|---|---|
+| `node_tree {}` | Root and immediate children, up to 50 nodes including the root |
+| `node_tree {"path":"Canvas","maxDepth":2,"maxNodes":20}` | Up to 20 nodes in that subtree, two levels below Canvas |
+| `node_find {"name":"Icon","component":"cc.Sprite"}` | Matching nodes at any depth |
+| `node_get {"path":"Canvas/Icon"}` | One full node with transform and active state |
+
+Both queries return `{nodes,hasMore,nextCursor?}` in traversal order. Each entry includes
+`uuid`, `name`, `path`, `childCount` and component names. Set `includeComponents` to false to
+omit them, or `includeTransform` to true for position, rotation and scale. When `hasMore` is true,
+repeat the same query with `cursor` set to `nextCursor`. Offsets refer to matching nodes.
+Restart after edits. A depth limit excludes deeper descendants from all pages.
+
+Full mode without `cursor` or `maxNodes` returns the old nested tree (default depth 6) or the
+full array of matches. Supplying either paging option gives flat pages even in full mode.
+Page sizes range from 1 to 500. Narrow a search by `uuid`, `path` or `maxDepth`.
+
+### Edits and batching
+
+Node writes that previously returned a complete node now return its uuid and path. This includes
+the root of a created subtree, prefab instantiation, and component add/remove. A duplicate component
+still reports `alreadyPresent`. A single property write returns `{ok:true}`. A multi-property write
+reports applied names and stops at the first error, leaving successful changes in one undo record.
+
+Use `batch` for up to 50 calls. By default each edit retains its own undo step and each result
+uses that tool's selected mode. For a set of known writes, a request can look like this
+
+```json
+{
+  "groupUndo": true,
+  "responseMode": "summary",
+  "calls": [
+    {"tool":"node_set_transform","args":{"path":"Canvas/Title","position":[0,40,0]}},
+    {"tool":"component_set_properties","args":{"path":"Canvas/Title","type":"cc.Label","properties":{"fontSize":24,"string":"Start"}}}
+  ]
+}
+```
+
+- `responseMode: "summary"` returns `ok`, `completed`, `failed` and `remaining`. On failure,
+  `results` includes the errors with zero-based call indices. Omit this option when you need values or IDs.
+- Batches made up of `node_get`, `node_tree`, `node_find`, `component_list` and
+  `component_get_property` use one scene request. With `groupUndo: true` you can include
+  `node_set_transform`, `component_set_property` and `component_set_properties` in the same request.
+  Unsupported grouped commands are rejected before execution.
+- A batch stops at the first error unless `stopOnError` is false. Earlier changes remain applied.
+  Grouping controls undo and does not make the batch atomic.
+
+### Choosing tool groups
+
+For scene work, connect to `http://127.0.0.1:3945/mcp?groups=editor,scene,node,component`.
+The optional groups are `editor`, `scene`, `node`, `component`, `prefab`, `asset`, `script`
+(includes diagnostics) and `build`. All are enabled by default. `batch` and `manage_tools` remain visible.
+
+Use `manage_tools` with `{"action":"list"}`, `{"action":"set","groups":["editor","asset"]}`
+or `{"action":"reset"}` to restore all groups. Changes affect only the current MCP session.
+Refresh `tools/list` after changing groups. The server does not push list notifications.
+Use the URL option for clients that cache tool definitions at startup. Groups are a discovery
+preference and provide no security isolation.
 
 ## Tools
 

@@ -4,9 +4,9 @@
  * `Canvas/Player`).
  */
 import type { ToolDef, ToolContext } from './types.js'
-import { defined, JSON_VALUE, optionalArray, optionalBoolean, optionalNumber, optionalString, requireString, ToolInputError } from './types.js'
+import { defined, JSON_VALUE, MODE, resultMode, sceneOperation, optionalArray, optionalBoolean, optionalNumber, optionalString, requireString, ToolInputError } from './types.js'
 
-const VEC3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: '[x, y, z]' }
+const VEC3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }
 
 const ref = (args: Record<string, unknown>): Record<string, unknown> =>
   defined({ uuid: optionalString(args, 'uuid'), path: optionalString(args, 'path') })
@@ -15,61 +15,85 @@ const call = (ctx: ToolContext, method: string, arg: Record<string, unknown>): P
   ctx.bridge.scene(method, [arg])
 
 const REF_PROPS = {
-  uuid: { type: 'string', description: 'Node uuid.' },
-  path: { type: 'string', description: 'Scene-relative node path, e.g. Canvas/Player.' },
+  uuid: { type: 'string' },
+  path: { type: 'string' },
 } as const
+
+const PAGE = {
+  mode: MODE,
+  maxNodes: { type: 'integer', minimum: 1, maximum: 500, description: 'Page size, default 50.' },
+  cursor: { type: 'integer', minimum: 0, description: 'Pass nextCursor to continue.' },
+  includeTransform: { type: 'boolean', description: 'Defaults on in full mode.' },
+  includeComponents: { type: 'boolean', default: true },
+}
+
+const page = (args: Record<string, unknown>) => {
+  const maxNodes = optionalNumber(args, 'maxNodes')
+  const cursor = optionalNumber(args, 'cursor')
+  const maxDepth = optionalNumber(args, 'maxDepth')
+  if (maxNodes !== undefined && (!Number.isInteger(maxNodes) || maxNodes < 1 || maxNodes > 500))
+    throw new ToolInputError('"maxNodes" must be an integer from 1 to 500.')
+  for (const [name, n] of Object.entries({ cursor, maxDepth })) {
+    if (n !== undefined && (!Number.isSafeInteger(n) || n < 0)) throw new ToolInputError(`"${name}" must be a nonnegative integer.`)
+  }
+  return defined({
+    ...resultMode(args), maxNodes, cursor, maxDepth,
+    includeTransform: optionalBoolean(args, 'includeTransform'),
+    includeComponents: optionalBoolean(args, 'includeComponents'),
+  })
+}
 
 export const nodeTools: ToolDef[] = [
   {
     name: 'node_tree',
-    description: 'Read the scene hierarchy as a tree (name, path, transform, components). Pass uuid or path to read just one subtree.',
+    description: 'Read a subtree by uuid or scene-relative path. Returns {nodes,hasMore,nextCursor?} or a nested tree in unpaged full mode.',
     inputSchema: {
       type: 'object',
       properties: {
         ...REF_PROPS,
-        maxDepth: { type: 'number', description: 'How deep to descend (default 6).' },
-        includeComponents: { type: 'boolean', description: 'Include component class names (default true).' },
+        ...PAGE,
+        maxDepth: { type: 'integer', minimum: 0, description: 'Levels below root (default 1, full 6).' },
       },
       additionalProperties: false,
     },
-    handler: (args, ctx) =>
-      call(ctx, 'nodeTree', {
-        ...ref(args),
-        ...defined({ maxDepth: optionalNumber(args, 'maxDepth'), includeComponents: optionalBoolean(args, 'includeComponents') }),
-      }),
+    ...sceneOperation('nodeTree', (args) => ({ ...ref(args), ...page(args) })),
   },
   {
     name: 'node_get',
-    description: 'Read one node: name, path, transform, active state and components.',
+    description: 'Inspect one node by uuid or scene-relative path, including transform and components.',
     inputSchema: { type: 'object', properties: { ...REF_PROPS }, additionalProperties: false },
-    handler: (args, ctx) => call(ctx, 'getNode', ref(args)),
+    ...sceneOperation('getNode', ref),
   },
   {
     name: 'node_find',
-    description: 'Find nodes by name (exact or substring) and/or by component type.',
+    description: 'Search a subtree by name substring or component. Returns {nodes,hasMore,nextCursor?}. Full mode without paging returns the legacy array.',
     inputSchema: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'Name to match (exact or substring).' },
+        ...REF_PROPS,
+        ...PAGE,
+        maxDepth: { type: 'integer', minimum: 0, description: 'Search depth (default unlimited).' },
+        name: { type: 'string' },
         component: { type: 'string', description: 'Component class name, e.g. cc.Sprite.' },
       },
       additionalProperties: false,
     },
-    handler: (args, ctx) => call(ctx, 'findNodes', defined({ name: optionalString(args, 'name'), component: optionalString(args, 'component') })),
+    ...sceneOperation('findNodes', (args) => defined({ ...ref(args), ...page(args), name: optionalString(args, 'name'), component: optionalString(args, 'component') })),
   },
   {
     name: 'node_create',
-    description: 'Create a node under a parent (defaults to the scene root). Returns the new node.',
+    description: 'Create a child (default parent is scene root). Returns uuid and path.',
     inputSchema: {
       type: 'object',
       properties: {
+        mode: MODE,
         name: { type: 'string' },
-        parentUuid: { type: 'string', description: 'Parent node uuid (default: scene root).' },
-        parentPath: { type: 'string', description: 'Parent node path (used when parentUuid is absent).' },
+        parentUuid: { type: 'string' },
+        parentPath: { type: 'string' },
         position: VEC3,
         rotation: { ...VEC3, description: '[x, y, z] euler angles in degrees' },
         scale: VEC3,
-        components: { type: 'array', items: { type: 'string' }, description: 'Component class names to add.' },
+        components: { type: 'array', items: { type: 'string' }, description: 'Component classes.' },
         layer: { type: 'number', description: "Layer bitmask (default: the parent's layer, e.g. UI_2D under a Canvas)." },
       },
       additionalProperties: false,
@@ -79,6 +103,7 @@ export const nodeTools: ToolDef[] = [
         ctx,
         'createNode',
         defined({
+          ...resultMode(args),
           name: optionalString(args, 'name'),
           parentUuid: optionalString(args, 'parentUuid'),
           parentPath: optionalString(args, 'parentPath'),
@@ -101,21 +126,21 @@ export const nodeTools: ToolDef[] = [
     description: 'Duplicate a node (clone kept at the same parent).',
     inputSchema: {
       type: 'object',
-      properties: { ...REF_PROPS, name: { type: 'string', description: 'Name for the clone.' } },
+      properties: { ...REF_PROPS, mode: MODE, name: { type: 'string', description: 'Name for the clone.' } },
       additionalProperties: false,
     },
-    handler: (args, ctx) => call(ctx, 'duplicateNode', defined({ ...ref(args), name: optionalString(args, 'name') })),
+    handler: (args, ctx) => call(ctx, 'duplicateNode', defined({ ...ref(args), ...resultMode(args), name: optionalString(args, 'name') })),
   },
   {
     name: 'node_rename',
     description: 'Rename a node.',
     inputSchema: {
       type: 'object',
-      properties: { ...REF_PROPS, name: { type: 'string', description: 'New name.' } },
+      properties: { ...REF_PROPS, mode: MODE, name: { type: 'string', description: 'New name.' } },
       required: ['name'],
       additionalProperties: false,
     },
-    handler: (args, ctx) => call(ctx, 'renameNode', { ...ref(args), name: requireString(args, 'name') }),
+    handler: (args, ctx) => call(ctx, 'renameNode', { ...ref(args), ...resultMode(args), name: requireString(args, 'name') }),
   },
   {
     name: 'node_set_transform',
@@ -124,6 +149,7 @@ export const nodeTools: ToolDef[] = [
       type: 'object',
       properties: {
         ...REF_PROPS,
+        mode: MODE,
         position: VEC3,
         rotation: { ...VEC3, description: '[x, y, z] euler angles in degrees' },
         scale: VEC3,
@@ -132,19 +158,14 @@ export const nodeTools: ToolDef[] = [
       },
       additionalProperties: false,
     },
-    handler: (args, ctx) =>
-      call(
-        ctx,
-        'setNodeTransform',
-        defined({
-          ...ref(args),
-          position: optionalArray(args, 'position'),
-          rotation: optionalArray(args, 'rotation'),
-          scale: optionalArray(args, 'scale'),
-          active: optionalBoolean(args, 'active'),
-          layer: optionalNumber(args, 'layer'),
-        }),
-      ),
+    ...sceneOperation('setNodeTransform', (args) => defined({
+      ...ref(args), ...resultMode(args),
+      position: optionalArray(args, 'position'),
+      rotation: optionalArray(args, 'rotation'),
+      scale: optionalArray(args, 'scale'),
+      active: optionalBoolean(args, 'active'),
+      layer: optionalNumber(args, 'layer'),
+    })),
   },
   {
     name: 'node_set_parent',
@@ -153,6 +174,7 @@ export const nodeTools: ToolDef[] = [
       type: 'object',
       properties: {
         ...REF_PROPS,
+        mode: MODE,
         parentUuid: { type: 'string' },
         parentPath: { type: 'string' },
         keepWorldTransform: { type: 'boolean', description: 'Preserve world transform (default false).' },
@@ -165,6 +187,7 @@ export const nodeTools: ToolDef[] = [
         'setNodeParent',
         defined({
           ...ref(args),
+          ...resultMode(args),
           parentUuid: optionalString(args, 'parentUuid'),
           parentPath: optionalString(args, 'parentPath'),
           keepWorldTransform: optionalBoolean(args, 'keepWorldTransform'),
@@ -176,11 +199,11 @@ export const nodeTools: ToolDef[] = [
     description: 'Move a node to a position among its siblings (render/layout order).',
     inputSchema: {
       type: 'object',
-      properties: { ...REF_PROPS, index: { type: 'number', description: 'Target index; large values go last.' } },
+      properties: { ...REF_PROPS, mode: MODE, index: { type: 'number', description: 'Target index; large values go last.' } },
       required: ['index'],
       additionalProperties: false,
     },
-    handler: (args, ctx) => call(ctx, 'setSiblingIndex', { ...ref(args), index: optionalNumber(args, 'index') }),
+    handler: (args, ctx) => call(ctx, 'setSiblingIndex', { ...ref(args), ...resultMode(args), index: optionalNumber(args, 'index') }),
   },
   {
     name: 'node_create_tree',
@@ -190,6 +213,7 @@ export const nodeTools: ToolDef[] = [
       type: 'object',
       properties: {
         tree: { type: 'object', description: 'Root spec of the subtree.' },
+        mode: MODE,
         parentUuid: { type: 'string' },
         parentPath: { type: 'string' },
       },
@@ -197,20 +221,20 @@ export const nodeTools: ToolDef[] = [
       additionalProperties: false,
     },
     handler: (args, ctx) =>
-      call(ctx, 'createNodeTree', defined({ tree: args['tree'], parentUuid: optionalString(args, 'parentUuid'), parentPath: optionalString(args, 'parentPath') })),
+      call(ctx, 'createNodeTree', defined({ ...resultMode(args), tree: args['tree'], parentUuid: optionalString(args, 'parentUuid'), parentPath: optionalString(args, 'parentPath') })),
   },
   {
     name: 'node_set_property',
-    description: 'Set any property on a node (e.g. layer, name) to a JSON value. Object references: {"$asset": uuid|db://url} (sub-assets like a SpriteFrame are "<imageUuid>@f9941"), {"$node": uuid|path}, {"$component": {"node": uuid|path, "type": "cc.Sprite"}} — also inside arrays.',
+    description: 'Set a node property such as layer or name. Accepts the same JSON references as component_set_property.',
     inputSchema: {
       type: 'object',
-      properties: { ...REF_PROPS, property: { type: 'string' }, value: JSON_VALUE },
+      properties: { ...REF_PROPS, mode: MODE, property: { type: 'string' }, value: JSON_VALUE },
       required: ['property', 'value'],
       additionalProperties: false,
     },
     handler: (args, ctx) => {
       if (!('value' in args)) throw new ToolInputError('Provide "value".')
-      return call(ctx, 'setNodeProperty', { ...ref(args), property: requireString(args, 'property'), value: args['value'] })
+      return call(ctx, 'setNodeProperty', { ...ref(args), ...resultMode(args), property: requireString(args, 'property'), value: args['value'] })
     },
   },
 ]

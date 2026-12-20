@@ -304,25 +304,71 @@ const coerce = (current: Any, value: Any): Any => {
 const componentTypes = (node: Any): string[] =>
   node.components.map((component: Any) => cc().js.getClassName(component)).filter(Boolean) as string[]
 
-const nodeDump = (node: Any, includeComponents = true): Record<string, unknown> => ({
-  uuid: uuidOf(node),
-  name: node.name,
-  path: pathOf(node),
-  active: node.active,
-  activeInHierarchy: node.activeInHierarchy,
-  layer: node.layer,
+const transform = (node: Any) => ({
   position: { x: node.position.x, y: node.position.y, z: node.position.z },
   rotation: { x: node.eulerAngles.x, y: node.eulerAngles.y, z: node.eulerAngles.z },
   scale: { x: node.scale.x, y: node.scale.y, z: node.scale.z },
+})
+
+const nodeRef = (node: Any) => ({ uuid: uuidOf(node), path: pathOf(node) })
+
+const nodeDump = (node: Any, includeComponents = true, includeTransform = true): Record<string, unknown> => ({
+  ...nodeRef(node),
+  name: node.name,
+  active: node.active,
+  activeInHierarchy: node.activeInHierarchy,
+  layer: node.layer,
+  ...(includeTransform ? transform(node) : {}),
   childCount: visibleChildren(node).length,
   ...(includeComponents ? { components: componentTypes(node) } : {}),
 })
 
-const tree = (node: Any, depth: number, maxDepth: number, includeComponents: boolean): Record<string, unknown> => {
-  const out = nodeDump(node, includeComponents) as Record<string, unknown>
+const editResult = (node: Any, options: Any): Record<string, unknown> =>
+  options.mode === 'full' ? nodeDump(node) : nodeRef(node)
+
+const tree = (node: Any, depth: number, maxDepth: number, options: Any): Record<string, unknown> => {
+  const out = nodeDump(node, options.includeComponents !== false, options.includeTransform !== false)
   out['children'] =
-    depth >= maxDepth ? [] : visibleChildren(node).map((child) => tree(child, depth + 1, maxDepth, includeComponents))
+    depth >= maxDepth ? [] : visibleChildren(node).map((child) => tree(child, depth + 1, maxDepth, options))
   return out
+}
+
+/** Offsets count matches, not visited nodes. Stop at the first extra match and never dump skipped nodes. */
+const queryNodes = (options: Any, search: boolean) => {
+  const root = options.uuid || options.path ? resolveNode(options) : scene()
+  const full = options.mode === 'full'
+  const legacy = full && options.maxNodes === undefined && options.cursor === undefined
+  const maxDepth = options.maxDepth ?? (search ? Infinity : full ? 6 : 1)
+  if (legacy && !search) return tree(root, 0, maxDepth, options)
+
+  const limit = legacy ? Infinity : options.maxNodes ?? 50
+  const cursor = options.cursor ?? 0
+  const nodes: Record<string, unknown>[] = []
+  let skipped = 0
+  const visit = (node: Any, depth: number): boolean => {
+    if ((!options.name || node.name.includes(options.name)) &&
+        (!options.component || componentTypes(node).includes(options.component))) {
+      if (skipped < cursor) skipped++
+      else {
+        if (nodes.length >= limit) return true
+        nodes.push(full ? nodeDump(node, options.includeComponents !== false, options.includeTransform !== false) : {
+          ...nodeRef(node),
+          name: node.name,
+          childCount: visibleChildren(node).length,
+          ...(options.includeComponents === false ? {} : { components: componentTypes(node) }),
+          ...(options.includeTransform ? transform(node) : {}),
+        })
+      }
+    }
+    if (depth < maxDepth) {
+      for (const child of node.children) {
+        if (!isEditorInternal(child) && visit(child, depth + 1)) return true
+      }
+    }
+    return false
+  }
+  const hasMore = visit(root, 0)
+  return legacy ? nodes : { nodes, hasMore, ...(hasMore ? { nextCursor: cursor + nodes.length } : {}) }
 }
 
 const findComponent = (node: Any, type: string, index: number | undefined): Any => {
@@ -355,30 +401,70 @@ const assertProperty = (target: Any, property: string, label: string, hint = 'Us
 export function load(): void {}
 export function unload(): void {}
 
+const setProperty = async (component: Any, type: string, property: string, value: Any) => {
+  const label = `Component "${type}"`
+  const { owner, key, elementCtor } = walkPath(component, property, label)
+  owner[key] = await toEngine(owner, key, value, `${label} › ${property}`, elementCtor)
+  return { owner, key }
+}
+
 export const methods = {
+  /** Resolve every target and its actual parent together, even when sibling names collide. */
+  undoTargets(args: Any[] = []) {
+    const targets = new Set<string>()
+    for (const spec of args) {
+      const refs = [spec, { uuid: spec.parentUuid, path: spec.parentPath }]
+      for (const ref of refs) {
+        if (!ref.uuid && !ref.path) continue
+        try {
+          const node = resolveNode(ref)
+          targets.add(uuidOf(node))
+          if (node.parent) targets.add(uuidOf(node.parent))
+        } catch {
+          // A missing target is reported in execution order by the command itself.
+        }
+      }
+    }
+    if (!targets.size) targets.add(uuidOf(scene()))
+    return [...targets]
+  },
+
+  /** Only operations with stable targets are eligible. No arbitrary method dispatch. */
+  async runBatch(args: Any[] = []) {
+    const [{ commands, stopOnError, summary }] = args
+    const allowed = {
+      nodeTree: methods.nodeTree, findNodes: methods.findNodes, getNode: methods.getNode,
+      listComponents: methods.listComponents, getComponentProperty: methods.getComponentProperty,
+      setNodeTransform: methods.setNodeTransform, setComponentProperty: methods.setComponentProperty,
+      setComponentProperties: methods.setComponentProperties,
+    }
+    const results: Record<string, unknown>[] = []
+    for (const { method, options, error } of commands) {
+      try {
+        if (error) fail(error)
+        if (!Object.prototype.hasOwnProperty.call(allowed, method)) fail('Unsupported batch operation.')
+        const result: Any = await allowed[method as keyof typeof allowed]([options])
+        if (method === 'setComponentProperties' && result.error) fail(result.error)
+        results.push(summary ? { ok: true } : { ok: true, result })
+      } catch (err) {
+        results.push({ ok: false, error: err instanceof Error ? err.message : String(err) })
+        if (stopOnError) break
+      }
+    }
+    return results
+  },
+
   sceneInfo() {
     const s = scene()
     return { name: s.name, uuid: uuidOf(s), childCount: visibleChildren(s).length }
   },
 
   nodeTree(args: Any[] = []) {
-    const [options = {}] = args
-    const maxDepth = typeof options.maxDepth === 'number' ? options.maxDepth : 6
-    const includeComponents = options.includeComponents !== false
-    const root = options.uuid || options.path ? resolveNode(options) : scene()
-    return tree(root, 0, maxDepth, includeComponents)
+    return queryNodes(args[0] ?? {}, false)
   },
 
   findNodes(args: Any[] = []) {
-    const [query = {}] = args
-    const matches: Record<string, unknown>[] = []
-    walk(scene(), (node) => {
-      const nameHit = !query.name || node.name === query.name || node.name.includes(query.name)
-      const typeHit = !query.component || componentTypes(node).includes(query.component)
-      if (nameHit && typeHit) matches.push(nodeDump(node))
-      return false
-    })
-    return matches
+    return queryNodes(args[0] ?? {}, true)
   },
 
   getNode(args: Any[] = []) {
@@ -387,14 +473,15 @@ export const methods = {
 
   createNode(args: Any[] = []) {
     const [options = {}] = args
-    return nodeDump(buildNode(options, resolveParent(options)))
+    return editResult(buildNode(options, resolveParent(options)), options)
   },
 
   /** Create a whole subtree in one call: `{name, components, position, children: [...]}` under a parent. */
   createNodeTree(args: Any[] = []) {
     const [options = {}] = args
     if (!options.tree || typeof options.tree !== 'object') fail('Provide "tree".')
-    return tree(buildNode(options.tree, resolveParent(options)), 0, 99, true)
+    const root = buildNode(options.tree, resolveParent(options))
+    return options.mode === 'full' ? tree(root, 0, 99, options) : nodeRef(root)
   },
 
   /** Prefab link of a node: the prefab asset and the root of the instance it belongs to. */
@@ -410,7 +497,7 @@ export const methods = {
     const node = resolveNode(options)
     if (typeof options.index !== 'number') fail('Provide a numeric "index".')
     node.setSiblingIndex(options.index)
-    return nodeDump(node)
+    return editResult(node, options)
   },
 
   deleteNode(args: Any[] = []) {
@@ -428,7 +515,7 @@ export const methods = {
     const clone = C.instantiate(source)
     clone.parent = source.parent
     if (options.name) clone.name = options.name
-    return nodeDump(clone)
+    return editResult(clone, options)
   },
 
   renameNode(args: Any[] = []) {
@@ -436,7 +523,7 @@ export const methods = {
     const node = resolveNode(options)
     if (typeof options.name !== 'string' || options.name === '') fail('Provide "name".')
     node.name = options.name
-    return nodeDump(node)
+    return editResult(node, options)
   },
 
   setNodeTransform(args: Any[] = []) {
@@ -448,7 +535,7 @@ export const methods = {
     if (options.scale) node.setScale(vec(options.scale, C.Vec3))
     if (typeof options.active === 'boolean') node.active = options.active
     if (typeof options.layer === 'number') node.layer = options.layer
-    return nodeDump(node)
+    return editResult(node, options)
   },
 
   setNodeParent(args: Any[] = []) {
@@ -460,7 +547,7 @@ export const methods = {
       if (up === node) fail('Cannot make a node a child of itself or of its own descendant.')
     }
     node.setParent(parent, options.keepWorldTransform === true)
-    return nodeDump(node)
+    return editResult(node, options)
   },
 
   async setNodeProperty(args: Any[] = []) {
@@ -469,7 +556,7 @@ export const methods = {
     if (typeof options.property !== 'string') fail('Provide "property".')
     assertProperty(node, options.property, `Node "${node.name}"`, 'Node properties are name, active, layer, mobility, … — see node_get; component properties are set with component_set_property.')
     node[options.property] = coerce(node[options.property], await resolveRefs(looseJson(options.value, undefined, node[options.property])))
-    return nodeDump(node)
+    return editResult(node, options)
   },
 
   listComponents(args: Any[] = []) {
@@ -486,7 +573,7 @@ export const methods = {
     if (typeof options.type !== 'string') fail('Provide "type".')
     const added = addComponentTo(node, options.type)
     if (added === 'unknown') fail(`Unknown component type "${options.type}".`)
-    const dump = nodeDump(node) as Record<string, unknown>
+    const dump = editResult(node, options)
     // Adding a class the node already has would be an engine error; say it was already there instead.
     return added === 'present' ? { ...dump, alreadyPresent: options.type } : dump
   },
@@ -496,6 +583,7 @@ export const methods = {
     const node = resolveNode(options)
     const component = findComponent(node, options.type, options.index)
     component.destroy()
+    if (options.mode !== 'full') return nodeRef(node)
     // destroy() is deferred to the end of the frame, so `node.components` still lists it — drop it from the reply.
     const dump = nodeDump(node)
     const remaining = node.components.filter((c: Any) => c !== component)
@@ -517,10 +605,24 @@ export const methods = {
     const node = resolveNode(options)
     const component = findComponent(node, options.type, options.index)
     if (typeof options.property !== 'string') fail('Provide "property".')
-    const label = `Component "${options.type}"`
-    const { owner, key, elementCtor } = walkPath(component, options.property, label)
-    owner[key] = await toEngine(owner, key, options.value, `${label} › ${options.property}`, elementCtor)
-    return { type: options.type, property: options.property, value: plain(owner[key]) }
+    const { owner, key } = await setProperty(component, options.type, options.property, options.value)
+    return options.mode === 'full' ? { type: options.type, property: options.property, value: plain(owner[key]) } : ok()
+  },
+
+  async setComponentProperties(args: Any[] = []) {
+    const [options = {}] = args
+    const component = findComponent(resolveNode(options), options.type, options.index)
+    const applied: string[] = []
+    for (const [property, value] of Object.entries(options.properties)) {
+      try {
+        await setProperty(component, options.type, property, value)
+        applied.push(property)
+      } catch (err) {
+        // Return the failure as data so the bridge can commit the undo record for previous edits.
+        return { ok: false, error: `Failed on "${property}": ${err instanceof Error ? err.message : String(err)} (applied before it: ${applied.join(', ') || 'none'})` }
+      }
+    }
+    return { ok: true, applied }
   },
 
   async callComponentMethod(args: Any[] = []) {
@@ -556,7 +658,7 @@ export const methods = {
     const parent = resolveParent(options)
     parent.addChild(node)
     if (options.position) node.setPosition(vec(options.position, C.Vec3))
-    return nodeDump(node)
+    return editResult(node, options)
   },
 
   /** Escape hatch: evaluate JavaScript in the engine runtime with `cc` in scope. */

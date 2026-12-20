@@ -4,7 +4,7 @@
  * components of the same class on one node.
  */
 import type { ToolDef, ToolContext } from './types.js'
-import { defined, JSON_VALUE, optionalArray, optionalNumber, optionalString, requireString, ToolInputError } from './types.js'
+import { defined, JSON_VALUE, MODE, resultMode, sceneOperation, optionalArray, optionalNumber, optionalString, requireString, ToolInputError } from './types.js'
 
 const ref = (args: Record<string, unknown>): Record<string, unknown> =>
   defined({
@@ -18,13 +18,13 @@ const call = (ctx: ToolContext, method: string, arg: Record<string, unknown>): P
   ctx.bridge.scene(method, [arg])
 
 const TARGET = {
-  uuid: { type: 'string', description: 'Node uuid.' },
-  path: { type: 'string', description: 'Scene-relative node path.' },
-  type: { type: 'string', description: 'Component class name, e.g. cc.Sprite.' },
-  index: { type: 'number', description: 'Index among components of the same type (default 0).' },
+  uuid: { type: 'string' },
+  path: { type: 'string' },
+  type: { type: 'string', description: 'Class, e.g. cc.Sprite.' },
+  index: { type: 'number', default: 0 },
 } as const
 
-const PROPERTY = { type: 'string', description: 'Property name, or a dotted path into nested data, e.g. "skins.1.skinName".' } as const
+const PROPERTY = { type: 'string', description: 'Name or path like skins.1.skinName.' } as const
 
 type Json = Record<string, unknown>
 const isJson = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -72,7 +72,7 @@ export const componentTools: ToolDef[] = [
   {
     name: 'component_dump',
     description:
-      'List every editable property of a component with its type, current value (in the form component_set_property accepts), enum choices and read-only flag. Use it to learn property names before setting them.',
+      'Inspect component properties, types, values, enum choices and read-only flags.',
     inputSchema: {
       type: 'object',
       properties: { ...TARGET, all: { type: 'boolean', description: 'Also list hidden/internal properties (default false).' } },
@@ -105,66 +105,57 @@ export const componentTools: ToolDef[] = [
       properties: { uuid: TARGET.uuid, path: TARGET.path },
       additionalProperties: false,
     },
-    handler: (args, ctx) => call(ctx, 'listComponents', defined({ uuid: optionalString(args, 'uuid'), path: optionalString(args, 'path') })),
+    ...sceneOperation('listComponents', (args) => defined({ uuid: optionalString(args, 'uuid'), path: optionalString(args, 'path') })),
   },
   {
     name: 'component_add',
     description: 'Add a component to a node by class name. If the node already has that class the reply says `alreadyPresent` instead of failing.',
     inputSchema: {
       type: 'object',
-      properties: { uuid: TARGET.uuid, path: TARGET.path, type: { ...TARGET.type } },
+      properties: { uuid: TARGET.uuid, path: TARGET.path, type: TARGET.type, mode: MODE },
       required: ['type'],
       additionalProperties: false,
     },
     handler: (args, ctx) =>
-      call(ctx, 'addComponent', defined({ uuid: optionalString(args, 'uuid'), path: optionalString(args, 'path'), type: requireString(args, 'type') })),
+      call(ctx, 'addComponent', defined({ ...resultMode(args), uuid: optionalString(args, 'uuid'), path: optionalString(args, 'path'), type: requireString(args, 'type') })),
   },
   {
     name: 'component_remove',
     description: 'Remove a component from a node.',
     inputSchema: {
       type: 'object',
-      properties: { ...TARGET },
+      properties: { ...TARGET, mode: MODE },
       required: ['type'],
       additionalProperties: false,
     },
-    handler: (args, ctx) => call(ctx, 'removeComponent', { ...ref(args), type: requireString(args, 'type') }),
+    handler: (args, ctx) => call(ctx, 'removeComponent', { ...resultMode(args), ...ref(args), type: requireString(args, 'type') }),
   },
   {
     name: 'component_get_property',
-    description: 'Read one property of a component. `property` may be a dotted path into nested data, e.g. "skins.1.skinName".',
+    description: 'Read one component property.',
     inputSchema: {
       type: 'object',
       properties: { ...TARGET, property: PROPERTY },
       required: ['type', 'property'],
       additionalProperties: false,
     },
-    handler: (args, ctx) => call(ctx, 'getComponentProperty', { ...ref(args), property: requireString(args, 'property') }),
+    ...sceneOperation('getComponentProperty', (args) => ({ ...ref(args), type: requireString(args, 'type'), property: requireString(args, 'property') })),
   },
   {
     name: 'component_set_properties',
     description:
-      'Set several properties of one component in a single call (same value forms as component_set_property). Stops at the first bad property and reports which ones were applied.',
+      'Set multiple properties in one undo step. Stops on error and reports applied names.',
     inputSchema: {
       type: 'object',
       properties: { ...TARGET, properties: { type: 'object', description: 'Map of property name to value.' } },
       required: ['type', 'properties'],
       additionalProperties: false,
     },
-    handler: async (args, ctx) => {
+    ...sceneOperation('setComponentProperties', (args) => {
       const properties = args['properties']
       if (!isJson(properties) || Object.keys(properties).length === 0) throw new ToolInputError('"properties" must be a non-empty object.')
-      const applied: string[] = []
-      for (const [property, value] of Object.entries(properties)) {
-        try {
-          await call(ctx, 'setComponentProperty', { ...ref(args), property, value })
-          applied.push(property)
-        } catch (err) {
-          throw new Error(`Failed on "${property}": ${err instanceof Error ? err.message : String(err)} (applied before it: ${applied.join(', ') || 'none'})`)
-        }
-      }
-      return { ok: true, applied }
-    },
+      return { ...ref(args), type: requireString(args, 'type'), properties }
+    }),
   },
   {
     name: 'component_set_property',
@@ -172,14 +163,14 @@ export const componentTools: ToolDef[] = [
       'Set one property of a component. Engine value types are built from JSON: Vec3/Vec2/Quat from [x,y,z]/… or {x,y,z}; Color from "#rrggbb" or [r,g,b,a]; Size from [w,h]. Object references: {\"$asset\": uuid|db://url} (sub-assets like a SpriteFrame are \"<imageUuid>@f9941\"), {\"$node\": uuid|path}, {\"$component\": {\"node\": uuid|path, \"type\": \"cc.Sprite\"}} — also inside arrays and nested objects; null clears a reference. Custom @ccclass values (and arrays of them) are built with their declared class; fields left out keep their current values. `property` may be a dotted path, e.g. "skins.1.skinName" or "skins.1" (one array element).',
     inputSchema: {
       type: 'object',
-      properties: { ...TARGET, property: PROPERTY, value: JSON_VALUE },
+      properties: { ...TARGET, property: PROPERTY, value: JSON_VALUE, mode: MODE },
       required: ['type', 'property', 'value'],
       additionalProperties: false,
     },
-    handler: (args, ctx) => {
-      const value = args['value']
-      return call(ctx, 'setComponentProperty', { ...ref(args), property: requireString(args, 'property'), value })
-    },
+    ...sceneOperation('setComponentProperty', (args) => {
+      if (!('value' in args)) throw new ToolInputError('Provide "value".')
+      return { ...ref(args), ...resultMode(args), type: requireString(args, 'type'), property: requireString(args, 'property'), value: args['value'] }
+    }),
   },
   {
     name: 'component_call_method',

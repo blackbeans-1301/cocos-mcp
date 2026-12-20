@@ -14,14 +14,39 @@ export interface JsonSchema {
 
 export interface ToolContext {
   bridge: Bridge
+  /** Per-client discovery preferences. Absent for stateless requests. */
+  enabledGroups?: Set<string>
+  fullResults?: boolean
 }
 
 export interface ToolDef {
   name: string
   description: string
   inputSchema: JsonSchema
+  operation?: SceneOperation
   handler(args: Record<string, unknown>, ctx: ToolContext): Promise<unknown>
 }
+
+type Args = Record<string, unknown>
+interface SceneOperation {
+  method: string
+  prepare(args: Args): Args
+}
+
+/** Both dispatch paths validate and normalize arguments with the same function. */
+export const sceneOperation = (method: string, prepare: SceneOperation['prepare']): Pick<ToolDef, 'operation' | 'handler'> => ({
+  operation: { method, prepare },
+  handler: async (args, ctx) => {
+    const result = await ctx.bridge.scene(method, [prepare(args)])
+    if (method === 'setComponentProperties' && asObject(result)['ok'] === false) {
+      throw new Error(String(asObject(result)['error']))
+    }
+    return result
+  },
+})
+
+export const MODE = { type: 'string', enum: ['summary', 'full'] }
+export const resultMode = (args: Args): Args => defined({ mode: optionalEnum(args, 'mode', ['summary', 'full']) })
 
 /**
  * Schema of a free-form JSON value. The explicit type list matters: some clients treat a property with no `type`
@@ -29,7 +54,6 @@ export interface ToolDef {
  */
 export const JSON_VALUE = {
   type: ['string', 'number', 'boolean', 'object', 'array', 'null'],
-  description: 'JSON value.',
 } as const
 
 /** Bad tool input (missing field, wrong type) — mapped to JSON-RPC `-32602`. */

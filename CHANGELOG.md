@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- **Changed default results.** `node_tree` and `node_find` return short pages. Node edits,
+  prefab instantiation and component edits use short replies. For the previous shapes, use
+  `mode: "full"` on the individual tool without paging or connect to `/mcp?mode=full`.
+- MCP returns compact JSON. Use `responseMode: "summary"` to keep only batch counts and errors.
+- Compatible read batches run in one scene call. Use `groupUndo: true` for one undo record across
+  transform and component property writes. A multi-property edit now has one undo step.
+- Clients can choose tool groups at connection time or change them with `manage_tools`.
+
 ## 0.1.2
 
 Runs on **Cocos Creator 3.8.3** as well as 3.8.8.

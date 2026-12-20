@@ -2,68 +2,93 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.nodeTools = void 0;
 const types_js_1 = require("./types.js");
-const VEC3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3, description: '[x, y, z]' };
+const VEC3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 };
 const ref = (args) => (0, types_js_1.defined)({ uuid: (0, types_js_1.optionalString)(args, 'uuid'), path: (0, types_js_1.optionalString)(args, 'path') });
 const call = (ctx, method, arg) => ctx.bridge.scene(method, [arg]);
 const REF_PROPS = {
-    uuid: { type: 'string', description: 'Node uuid.' },
-    path: { type: 'string', description: 'Scene-relative node path, e.g. Canvas/Player.' },
+    uuid: { type: 'string' },
+    path: { type: 'string' },
+};
+const PAGE = {
+    mode: types_js_1.MODE,
+    maxNodes: { type: 'integer', minimum: 1, maximum: 500, description: 'Page size, default 50.' },
+    cursor: { type: 'integer', minimum: 0, description: 'Pass nextCursor to continue.' },
+    includeTransform: { type: 'boolean', description: 'Defaults on in full mode.' },
+    includeComponents: { type: 'boolean', default: true },
+};
+const page = (args) => {
+    const maxNodes = (0, types_js_1.optionalNumber)(args, 'maxNodes');
+    const cursor = (0, types_js_1.optionalNumber)(args, 'cursor');
+    const maxDepth = (0, types_js_1.optionalNumber)(args, 'maxDepth');
+    if (maxNodes !== undefined && (!Number.isInteger(maxNodes) || maxNodes < 1 || maxNodes > 500))
+        throw new types_js_1.ToolInputError('"maxNodes" must be an integer from 1 to 500.');
+    for (const [name, n] of Object.entries({ cursor, maxDepth })) {
+        if (n !== undefined && (!Number.isSafeInteger(n) || n < 0))
+            throw new types_js_1.ToolInputError(`"${name}" must be a nonnegative integer.`);
+    }
+    return (0, types_js_1.defined)({
+        ...(0, types_js_1.resultMode)(args), maxNodes, cursor, maxDepth,
+        includeTransform: (0, types_js_1.optionalBoolean)(args, 'includeTransform'),
+        includeComponents: (0, types_js_1.optionalBoolean)(args, 'includeComponents'),
+    });
 };
 exports.nodeTools = [
     {
         name: 'node_tree',
-        description: 'Read the scene hierarchy as a tree (name, path, transform, components). Pass uuid or path to read just one subtree.',
+        description: 'Read a subtree by uuid or scene-relative path. Returns {nodes,hasMore,nextCursor?} or a nested tree in unpaged full mode.',
         inputSchema: {
             type: 'object',
             properties: {
                 ...REF_PROPS,
-                maxDepth: { type: 'number', description: 'How deep to descend (default 6).' },
-                includeComponents: { type: 'boolean', description: 'Include component class names (default true).' },
+                ...PAGE,
+                maxDepth: { type: 'integer', minimum: 0, description: 'Levels below root (default 1, full 6).' },
             },
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'nodeTree', {
-            ...ref(args),
-            ...(0, types_js_1.defined)({ maxDepth: (0, types_js_1.optionalNumber)(args, 'maxDepth'), includeComponents: (0, types_js_1.optionalBoolean)(args, 'includeComponents') }),
-        }),
+        ...(0, types_js_1.sceneOperation)('nodeTree', (args) => ({ ...ref(args), ...page(args) })),
     },
     {
         name: 'node_get',
-        description: 'Read one node: name, path, transform, active state and components.',
+        description: 'Inspect one node by uuid or scene-relative path, including transform and components.',
         inputSchema: { type: 'object', properties: { ...REF_PROPS }, additionalProperties: false },
-        handler: (args, ctx) => call(ctx, 'getNode', ref(args)),
+        ...(0, types_js_1.sceneOperation)('getNode', ref),
     },
     {
         name: 'node_find',
-        description: 'Find nodes by name (exact or substring) and/or by component type.',
+        description: 'Search a subtree by name substring or component. Returns {nodes,hasMore,nextCursor?}. Full mode without paging returns the legacy array.',
         inputSchema: {
             type: 'object',
             properties: {
-                name: { type: 'string', description: 'Name to match (exact or substring).' },
+                ...REF_PROPS,
+                ...PAGE,
+                maxDepth: { type: 'integer', minimum: 0, description: 'Search depth (default unlimited).' },
+                name: { type: 'string' },
                 component: { type: 'string', description: 'Component class name, e.g. cc.Sprite.' },
             },
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'findNodes', (0, types_js_1.defined)({ name: (0, types_js_1.optionalString)(args, 'name'), component: (0, types_js_1.optionalString)(args, 'component') })),
+        ...(0, types_js_1.sceneOperation)('findNodes', (args) => (0, types_js_1.defined)({ ...ref(args), ...page(args), name: (0, types_js_1.optionalString)(args, 'name'), component: (0, types_js_1.optionalString)(args, 'component') })),
     },
     {
         name: 'node_create',
-        description: 'Create a node under a parent (defaults to the scene root). Returns the new node.',
+        description: 'Create a child (default parent is scene root). Returns uuid and path.',
         inputSchema: {
             type: 'object',
             properties: {
+                mode: types_js_1.MODE,
                 name: { type: 'string' },
-                parentUuid: { type: 'string', description: 'Parent node uuid (default: scene root).' },
-                parentPath: { type: 'string', description: 'Parent node path (used when parentUuid is absent).' },
+                parentUuid: { type: 'string' },
+                parentPath: { type: 'string' },
                 position: VEC3,
                 rotation: { ...VEC3, description: '[x, y, z] euler angles in degrees' },
                 scale: VEC3,
-                components: { type: 'array', items: { type: 'string' }, description: 'Component class names to add.' },
+                components: { type: 'array', items: { type: 'string' }, description: 'Component classes.' },
                 layer: { type: 'number', description: "Layer bitmask (default: the parent's layer, e.g. UI_2D under a Canvas)." },
             },
             additionalProperties: false,
         },
         handler: (args, ctx) => call(ctx, 'createNode', (0, types_js_1.defined)({
+            ...(0, types_js_1.resultMode)(args),
             name: (0, types_js_1.optionalString)(args, 'name'),
             parentUuid: (0, types_js_1.optionalString)(args, 'parentUuid'),
             parentPath: (0, types_js_1.optionalString)(args, 'parentPath'),
@@ -85,21 +110,21 @@ exports.nodeTools = [
         description: 'Duplicate a node (clone kept at the same parent).',
         inputSchema: {
             type: 'object',
-            properties: { ...REF_PROPS, name: { type: 'string', description: 'Name for the clone.' } },
+            properties: { ...REF_PROPS, mode: types_js_1.MODE, name: { type: 'string', description: 'Name for the clone.' } },
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'duplicateNode', (0, types_js_1.defined)({ ...ref(args), name: (0, types_js_1.optionalString)(args, 'name') })),
+        handler: (args, ctx) => call(ctx, 'duplicateNode', (0, types_js_1.defined)({ ...ref(args), ...(0, types_js_1.resultMode)(args), name: (0, types_js_1.optionalString)(args, 'name') })),
     },
     {
         name: 'node_rename',
         description: 'Rename a node.',
         inputSchema: {
             type: 'object',
-            properties: { ...REF_PROPS, name: { type: 'string', description: 'New name.' } },
+            properties: { ...REF_PROPS, mode: types_js_1.MODE, name: { type: 'string', description: 'New name.' } },
             required: ['name'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'renameNode', { ...ref(args), name: (0, types_js_1.requireString)(args, 'name') }),
+        handler: (args, ctx) => call(ctx, 'renameNode', { ...ref(args), ...(0, types_js_1.resultMode)(args), name: (0, types_js_1.requireString)(args, 'name') }),
     },
     {
         name: 'node_set_transform',
@@ -108,6 +133,7 @@ exports.nodeTools = [
             type: 'object',
             properties: {
                 ...REF_PROPS,
+                mode: types_js_1.MODE,
                 position: VEC3,
                 rotation: { ...VEC3, description: '[x, y, z] euler angles in degrees' },
                 scale: VEC3,
@@ -116,8 +142,8 @@ exports.nodeTools = [
             },
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'setNodeTransform', (0, types_js_1.defined)({
-            ...ref(args),
+        ...(0, types_js_1.sceneOperation)('setNodeTransform', (args) => (0, types_js_1.defined)({
+            ...ref(args), ...(0, types_js_1.resultMode)(args),
             position: (0, types_js_1.optionalArray)(args, 'position'),
             rotation: (0, types_js_1.optionalArray)(args, 'rotation'),
             scale: (0, types_js_1.optionalArray)(args, 'scale'),
@@ -132,6 +158,7 @@ exports.nodeTools = [
             type: 'object',
             properties: {
                 ...REF_PROPS,
+                mode: types_js_1.MODE,
                 parentUuid: { type: 'string' },
                 parentPath: { type: 'string' },
                 keepWorldTransform: { type: 'boolean', description: 'Preserve world transform (default false).' },
@@ -140,6 +167,7 @@ exports.nodeTools = [
         },
         handler: (args, ctx) => call(ctx, 'setNodeParent', (0, types_js_1.defined)({
             ...ref(args),
+            ...(0, types_js_1.resultMode)(args),
             parentUuid: (0, types_js_1.optionalString)(args, 'parentUuid'),
             parentPath: (0, types_js_1.optionalString)(args, 'parentPath'),
             keepWorldTransform: (0, types_js_1.optionalBoolean)(args, 'keepWorldTransform'),
@@ -150,11 +178,11 @@ exports.nodeTools = [
         description: 'Move a node to a position among its siblings (render/layout order).',
         inputSchema: {
             type: 'object',
-            properties: { ...REF_PROPS, index: { type: 'number', description: 'Target index; large values go last.' } },
+            properties: { ...REF_PROPS, mode: types_js_1.MODE, index: { type: 'number', description: 'Target index; large values go last.' } },
             required: ['index'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'setSiblingIndex', { ...ref(args), index: (0, types_js_1.optionalNumber)(args, 'index') }),
+        handler: (args, ctx) => call(ctx, 'setSiblingIndex', { ...ref(args), ...(0, types_js_1.resultMode)(args), index: (0, types_js_1.optionalNumber)(args, 'index') }),
     },
     {
         name: 'node_create_tree',
@@ -163,27 +191,28 @@ exports.nodeTools = [
             type: 'object',
             properties: {
                 tree: { type: 'object', description: 'Root spec of the subtree.' },
+                mode: types_js_1.MODE,
                 parentUuid: { type: 'string' },
                 parentPath: { type: 'string' },
             },
             required: ['tree'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'createNodeTree', (0, types_js_1.defined)({ tree: args['tree'], parentUuid: (0, types_js_1.optionalString)(args, 'parentUuid'), parentPath: (0, types_js_1.optionalString)(args, 'parentPath') })),
+        handler: (args, ctx) => call(ctx, 'createNodeTree', (0, types_js_1.defined)({ ...(0, types_js_1.resultMode)(args), tree: args['tree'], parentUuid: (0, types_js_1.optionalString)(args, 'parentUuid'), parentPath: (0, types_js_1.optionalString)(args, 'parentPath') })),
     },
     {
         name: 'node_set_property',
-        description: 'Set any property on a node (e.g. layer, name) to a JSON value. Object references: {"$asset": uuid|db://url} (sub-assets like a SpriteFrame are "<imageUuid>@f9941"), {"$node": uuid|path}, {"$component": {"node": uuid|path, "type": "cc.Sprite"}} — also inside arrays.',
+        description: 'Set a node property such as layer or name. Accepts the same JSON references as component_set_property.',
         inputSchema: {
             type: 'object',
-            properties: { ...REF_PROPS, property: { type: 'string' }, value: types_js_1.JSON_VALUE },
+            properties: { ...REF_PROPS, mode: types_js_1.MODE, property: { type: 'string' }, value: types_js_1.JSON_VALUE },
             required: ['property', 'value'],
             additionalProperties: false,
         },
         handler: (args, ctx) => {
             if (!('value' in args))
                 throw new types_js_1.ToolInputError('Provide "value".');
-            return call(ctx, 'setNodeProperty', { ...ref(args), property: (0, types_js_1.requireString)(args, 'property'), value: args['value'] });
+            return call(ctx, 'setNodeProperty', { ...ref(args), ...(0, types_js_1.resultMode)(args), property: (0, types_js_1.requireString)(args, 'property'), value: args['value'] });
         },
     },
 ];

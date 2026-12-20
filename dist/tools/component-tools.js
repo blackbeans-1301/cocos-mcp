@@ -10,12 +10,12 @@ const ref = (args) => (0, types_js_1.defined)({
 });
 const call = (ctx, method, arg) => ctx.bridge.scene(method, [arg]);
 const TARGET = {
-    uuid: { type: 'string', description: 'Node uuid.' },
-    path: { type: 'string', description: 'Scene-relative node path.' },
-    type: { type: 'string', description: 'Component class name, e.g. cc.Sprite.' },
-    index: { type: 'number', description: 'Index among components of the same type (default 0).' },
+    uuid: { type: 'string' },
+    path: { type: 'string' },
+    type: { type: 'string', description: 'Class, e.g. cc.Sprite.' },
+    index: { type: 'number', default: 0 },
 };
-const PROPERTY = { type: 'string', description: 'Property name, or a dotted path into nested data, e.g. "skins.1.skinName".' };
+const PROPERTY = { type: 'string', description: 'Name or path like skins.1.skinName.' };
 const isJson = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** An editor dump entry (`{name, value, type, ...}`) — what each field of a nested `@ccclass` value is made of. */
 const isDumpEntry = (value) => isJson(value) && 'value' in value && 'type' in value;
@@ -61,7 +61,7 @@ exports.dumpProperty = dumpProperty;
 exports.componentTools = [
     {
         name: 'component_dump',
-        description: 'List every editable property of a component with its type, current value (in the form component_set_property accepts), enum choices and read-only flag. Use it to learn property names before setting them.',
+        description: 'Inspect component properties, types, values, enum choices and read-only flags.',
         inputSchema: {
             type: 'object',
             properties: { ...TARGET, all: { type: 'boolean', description: 'Also list hidden/internal properties (default false).' } },
@@ -95,80 +95,71 @@ exports.componentTools = [
             properties: { uuid: TARGET.uuid, path: TARGET.path },
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'listComponents', (0, types_js_1.defined)({ uuid: (0, types_js_1.optionalString)(args, 'uuid'), path: (0, types_js_1.optionalString)(args, 'path') })),
+        ...(0, types_js_1.sceneOperation)('listComponents', (args) => (0, types_js_1.defined)({ uuid: (0, types_js_1.optionalString)(args, 'uuid'), path: (0, types_js_1.optionalString)(args, 'path') })),
     },
     {
         name: 'component_add',
         description: 'Add a component to a node by class name. If the node already has that class the reply says `alreadyPresent` instead of failing.',
         inputSchema: {
             type: 'object',
-            properties: { uuid: TARGET.uuid, path: TARGET.path, type: { ...TARGET.type } },
+            properties: { uuid: TARGET.uuid, path: TARGET.path, type: TARGET.type, mode: types_js_1.MODE },
             required: ['type'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'addComponent', (0, types_js_1.defined)({ uuid: (0, types_js_1.optionalString)(args, 'uuid'), path: (0, types_js_1.optionalString)(args, 'path'), type: (0, types_js_1.requireString)(args, 'type') })),
+        handler: (args, ctx) => call(ctx, 'addComponent', (0, types_js_1.defined)({ ...(0, types_js_1.resultMode)(args), uuid: (0, types_js_1.optionalString)(args, 'uuid'), path: (0, types_js_1.optionalString)(args, 'path'), type: (0, types_js_1.requireString)(args, 'type') })),
     },
     {
         name: 'component_remove',
         description: 'Remove a component from a node.',
         inputSchema: {
             type: 'object',
-            properties: { ...TARGET },
+            properties: { ...TARGET, mode: types_js_1.MODE },
             required: ['type'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'removeComponent', { ...ref(args), type: (0, types_js_1.requireString)(args, 'type') }),
+        handler: (args, ctx) => call(ctx, 'removeComponent', { ...(0, types_js_1.resultMode)(args), ...ref(args), type: (0, types_js_1.requireString)(args, 'type') }),
     },
     {
         name: 'component_get_property',
-        description: 'Read one property of a component. `property` may be a dotted path into nested data, e.g. "skins.1.skinName".',
+        description: 'Read one component property.',
         inputSchema: {
             type: 'object',
             properties: { ...TARGET, property: PROPERTY },
             required: ['type', 'property'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => call(ctx, 'getComponentProperty', { ...ref(args), property: (0, types_js_1.requireString)(args, 'property') }),
+        ...(0, types_js_1.sceneOperation)('getComponentProperty', (args) => ({ ...ref(args), type: (0, types_js_1.requireString)(args, 'type'), property: (0, types_js_1.requireString)(args, 'property') })),
     },
     {
         name: 'component_set_properties',
-        description: 'Set several properties of one component in a single call (same value forms as component_set_property). Stops at the first bad property and reports which ones were applied.',
+        description: 'Set multiple properties in one undo step. Stops on error and reports applied names.',
         inputSchema: {
             type: 'object',
             properties: { ...TARGET, properties: { type: 'object', description: 'Map of property name to value.' } },
             required: ['type', 'properties'],
             additionalProperties: false,
         },
-        handler: async (args, ctx) => {
+        ...(0, types_js_1.sceneOperation)('setComponentProperties', (args) => {
             const properties = args['properties'];
             if (!isJson(properties) || Object.keys(properties).length === 0)
                 throw new types_js_1.ToolInputError('"properties" must be a non-empty object.');
-            const applied = [];
-            for (const [property, value] of Object.entries(properties)) {
-                try {
-                    await call(ctx, 'setComponentProperty', { ...ref(args), property, value });
-                    applied.push(property);
-                }
-                catch (err) {
-                    throw new Error(`Failed on "${property}": ${err instanceof Error ? err.message : String(err)} (applied before it: ${applied.join(', ') || 'none'})`);
-                }
-            }
-            return { ok: true, applied };
-        },
+            return { ...ref(args), type: (0, types_js_1.requireString)(args, 'type'), properties };
+        }),
     },
     {
         name: 'component_set_property',
         description: 'Set one property of a component. Engine value types are built from JSON: Vec3/Vec2/Quat from [x,y,z]/… or {x,y,z}; Color from "#rrggbb" or [r,g,b,a]; Size from [w,h]. Object references: {\"$asset\": uuid|db://url} (sub-assets like a SpriteFrame are \"<imageUuid>@f9941\"), {\"$node\": uuid|path}, {\"$component\": {\"node\": uuid|path, \"type\": \"cc.Sprite\"}} — also inside arrays and nested objects; null clears a reference. Custom @ccclass values (and arrays of them) are built with their declared class; fields left out keep their current values. `property` may be a dotted path, e.g. "skins.1.skinName" or "skins.1" (one array element).',
         inputSchema: {
             type: 'object',
-            properties: { ...TARGET, property: PROPERTY, value: types_js_1.JSON_VALUE },
+            properties: { ...TARGET, property: PROPERTY, value: types_js_1.JSON_VALUE, mode: types_js_1.MODE },
             required: ['type', 'property', 'value'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => {
-            const value = args['value'];
-            return call(ctx, 'setComponentProperty', { ...ref(args), property: (0, types_js_1.requireString)(args, 'property'), value });
-        },
+        ...(0, types_js_1.sceneOperation)('setComponentProperty', (args) => {
+            if (!('value' in args))
+                throw new types_js_1.ToolInputError('Provide "value".');
+            return { ...ref(args), ...(0, types_js_1.resultMode)(args), type: (0, types_js_1.requireString)(args, 'type'), property: (0, types_js_1.requireString)(args, 'property'), value: args['value'] };
+        }),
     },
     {
         name: 'component_call_method',

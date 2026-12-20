@@ -84,8 +84,51 @@ test('tools/call runs the tool and returns JSON text content', async () => {
     session,
   )
   const payload = JSON.parse(result.body.result.content[0].text)
+  assert.equal(result.body.result.content[0].text, JSON.stringify(payload))
   assert.equal(payload.editorVersion, '3.8.8')
   assert.equal(payload.projectPath, '/tmp/project')
+})
+
+test('HTTP group and result defaults are isolated per session and enforced in batch', async () => {
+  const { bridge } = createFakeBridge()
+  const server = await startMcpHttp({ bridge }, { port: 0, serverInfo: { name: 'test', version: '1' } })
+  try {
+    const post = (id, method, params, query = '') => fetch(server.url + query, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(id ? { 'mcp-session-id': id } : {}) },
+      body: JSON.stringify(request(1, method, params)),
+    })
+    const connect = async query => {
+      const response = await post(null, 'initialize', {}, query)
+      await response.json()
+      return response.headers.get('mcp-session-id')
+    }
+    const names = async id => (await (await post(id, 'tools/list')).json()).result.tools.map(t => t.name)
+    const invoke = async (id, name, args) =>
+      (await (await post(id, 'tools/call', { name, arguments: args })).json())
+    const run = async (...args) => JSON.parse((await invoke(...args)).result.content[0].text)
+    const a = await connect('?groups=node,scene&mode=full')
+    const b = await connect('')
+    assert.ok(!(await names(a)).includes('asset_info'))
+    assert.equal((await names(b)).length, TOOLS.length)
+    assert.equal((await run(a, 'node_tree', {})).args[0].mode, 'full')
+    assert.equal((await run(a, 'node_tree', { mode: 'summary' })).args[0].mode, 'summary')
+    assert.equal((await run(b, 'node_tree', {})).args[0].mode, undefined)
+    assert.equal((await invoke(a, 'manage_tools', { action: 'set', groups: ['invalid'] })).error.code, -32602)
+    assert.ok((await names(a)).includes('node_get'))
+    await run(a, 'manage_tools', { action: 'set', groups: [] })
+    assert.deepEqual(await names(a), ['batch', 'manage_tools'])
+    assert.equal((await invoke(a, 'node_get', {})).error.code, -32602)
+    const result = await run(a, 'batch', { calls: [{ tool: 'node_get' }], responseMode: 'summary' })
+    assert.equal(result.results[0].index, 0)
+    assert.equal(result.failed, 1)
+    assert.equal((await names(b)).length, TOOLS.length)
+    await run(a, 'manage_tools', { action: 'reset' })
+    assert.equal((await names(a)).length, TOOLS.length)
+    assert.equal((await post(null, 'initialize', {}, '?groups=invalid')).status, 400)
+  } finally {
+    await server.close()
+  }
 })
 
 test('tools/call with bad input is an invalid-params error, not a tool result', async () => {

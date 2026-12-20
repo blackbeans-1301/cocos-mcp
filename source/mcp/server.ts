@@ -16,6 +16,7 @@ import { randomBytes } from 'crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'http'
 import type { AddressInfo } from 'net'
 import type { ToolContext } from '../tools/types.js'
+import { createToolSession } from '../tools/index.js'
 import { handleMessage, invalidRequest, parseError, type RpcResponse, type ServerInfo } from './protocol.js'
 
 /**
@@ -101,7 +102,7 @@ const readBody = (req: IncomingMessage): Promise<string | null> =>
   })
 
 export const startMcpHttp = async (ctx: ToolContext, options: McpHttpOptions): Promise<McpHttpHandle> => {
-  const sessions = new Set<string>()
+  const sessions = new Map<string, ToolContext>()
   const serverInfo = options.serverInfo
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -114,7 +115,7 @@ export const startMcpHttp = async (ctx: ToolContext, options: McpHttpOptions): P
       return
     }
 
-    const path = (req.url ?? '').split('?')[0]
+    const [path, query] = (req.url ?? '').split('?')
     if (path !== MCP_PATH) {
       sendJson(res, 404, invalidRequest(`Not found: ${path}`))
       return
@@ -122,7 +123,8 @@ export const startMcpHttp = async (ctx: ToolContext, options: McpHttpOptions): P
 
     const header = req.headers['mcp-session-id']
     const sessionId = Array.isArray(header) ? header[0] : header
-    if (sessionId !== undefined && !sessions.has(sessionId)) {
+    const existing = sessionId === undefined ? undefined : sessions.get(sessionId)
+    if (sessionId !== undefined && !existing) {
       sendJson(res, 404, invalidRequest('Unknown session.'))
       return
     }
@@ -151,10 +153,18 @@ export const startMcpHttp = async (ctx: ToolContext, options: McpHttpOptions): P
       return
     }
 
-    const result = await handleMessage(parsed, ctx, serverInfo, randomUUID)
+    let client: ToolContext
+    try {
+      const initializing = typeof parsed === 'object' && parsed !== null && 'method' in parsed && parsed.method === 'initialize'
+      client = initializing ? createToolSession(ctx, new URLSearchParams(query)) : existing ?? ctx
+    } catch (err) {
+      sendJson(res, 400, invalidRequest(err instanceof Error ? err.message : String(err)))
+      return
+    }
+    const result = await handleMessage(parsed, client, serverInfo, randomUUID)
     const headers: Record<string, string> = {}
     if (result.newSessionId !== undefined) {
-      sessions.add(result.newSessionId)
+      sessions.set(result.newSessionId, client)
       headers['mcp-session-id'] = result.newSessionId
     }
     if (result.body === null) {

@@ -1,13 +1,27 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.defined = exports.optionalEnum = exports.optionalObject = exports.optionalArray = exports.optionalBoolean = exports.optionalNumber = exports.optionalString = exports.requireString = exports.asObject = exports.ToolInputError = exports.JSON_VALUE = void 0;
+exports.defined = exports.optionalEnum = exports.optionalObject = exports.optionalArray = exports.optionalBoolean = exports.optionalNumber = exports.optionalString = exports.requireString = exports.asObject = exports.ToolInputError = exports.JSON_VALUE = exports.resultMode = exports.MODE = exports.sceneOperation = void 0;
+/** Both dispatch paths validate and normalize arguments with the same function. */
+const sceneOperation = (method, prepare) => ({
+    operation: { method, prepare },
+    handler: async (args, ctx) => {
+        const result = await ctx.bridge.scene(method, [prepare(args)]);
+        if (method === 'setComponentProperties' && (0, exports.asObject)(result)['ok'] === false) {
+            throw new Error(String((0, exports.asObject)(result)['error']));
+        }
+        return result;
+    },
+});
+exports.sceneOperation = sceneOperation;
+exports.MODE = { type: 'string', enum: ['summary', 'full'] };
+const resultMode = (args) => (0, exports.defined)({ mode: (0, exports.optionalEnum)(args, 'mode', ['summary', 'full']) });
+exports.resultMode = resultMode;
 /**
  * Schema of a free-form JSON value. The explicit type list matters: some clients treat a property with no `type`
  * as a string and send `null` or `[1, 2]` as text.
  */
 exports.JSON_VALUE = {
     type: ['string', 'number', 'boolean', 'object', 'array', 'null'],
-    description: 'JSON value.',
 };
 /** Bad tool input (missing field, wrong type) — mapped to JSON-RPC `-32602`. */
 class ToolInputError extends Error {

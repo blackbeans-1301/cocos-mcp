@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.callTool = exports.findTool = exports.TOOLS = exports.ToolInputError = void 0;
+exports.callTool = exports.findTool = exports.createToolSession = exports.visibleTools = exports.TOOLS = exports.ToolInputError = void 0;
+const bridge_js_1 = require("../bridge.js");
 const types_js_1 = require("./types.js");
 const editor_tools_js_1 = require("./editor-tools.js");
 const scene_tools_js_1 = require("./scene-tools.js");
@@ -14,14 +15,57 @@ const diagnostics_tools_js_1 = require("./diagnostics-tools.js");
 var types_js_2 = require("./types.js");
 Object.defineProperty(exports, "ToolInputError", { enumerable: true, get: function () { return types_js_2.ToolInputError; } });
 const MAX_BATCH = 50;
-/**
- * Run several tools in one request — saves round trips when an edit is many small steps.
- * Defined here because it dispatches to the other tools (a separate file would import this one in a cycle).
- * Each call is still its own undo step.
- */
+const toolArgs = (tool, args, ctx) => {
+    const input = (0, types_js_1.asObject)(args);
+    return ctx.fullResults && tool?.inputSchema.properties['mode'] === types_js_1.MODE && input['mode'] === undefined
+        ? { ...input, mode: 'full' } : input;
+};
+/** Only combine calls that can run in the scene process without changing undo semantics. */
+const runCalls = async (calls, ctx, stopOnError, summary, groupUndo) => {
+    const steps = calls.map((raw) => {
+        const call = (0, types_js_1.asObject)(raw);
+        const tool = typeof call['tool'] === 'string' ? call['tool'] : '';
+        const def = (0, exports.findTool)(tool, ctx);
+        return { tool, args: toolArgs(def, call['args'], ctx), operation: def?.operation };
+    });
+    const canCombine = steps.every(({ operation }) => operation && (groupUndo || (0, bridge_js_1.isSceneRead)(operation.method)));
+    if (groupUndo && !canCombine) {
+        throw new types_js_1.ToolInputError('groupUndo supports node_get/tree/find, component_list/get_property, node_set_transform and component_set_property/properties only.');
+    }
+    if (canCombine && (steps.length > 1 || groupUndo)) {
+        // Prepare everything before crossing IPC. Never retry after dispatch, as a response may be lost after edits.
+        const commands = steps.map(({ operation, args }) => {
+            try {
+                return { method: operation.method, options: operation.prepare(args) };
+            }
+            catch (err) {
+                return { method: operation.method, options: {}, error: err instanceof Error ? err.message : String(err) };
+            }
+        });
+        const items = await ctx.bridge.scene('runBatch', [{ commands, stopOnError, summary }]);
+        return items.map((item, i) => ({ tool: steps[i].tool, ...item }));
+    }
+    const results = [];
+    for (const { tool, args } of steps) {
+        try {
+            if (tool === 'batch')
+                throw new types_js_1.ToolInputError('batch cannot be nested.');
+            if (tool === 'manage_tools')
+                throw new types_js_1.ToolInputError('Call manage_tools outside batch.');
+            const outcome = await (0, exports.callTool)(tool, args, ctx);
+            results.push('toolError' in outcome ? { tool, ok: false, error: outcome.toolError } : { tool, ok: true, result: outcome.result });
+        }
+        catch (err) {
+            results.push({ tool, ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        if (stopOnError && !results[results.length - 1].ok)
+            break;
+    }
+    return results;
+};
 const batchTool = {
     name: 'batch',
-    description: `Run up to ${MAX_BATCH} tool calls in order in one request. Returns one result per call; by default it stops at the first failure. Each call is still its own undo step.`,
+    description: `Run up to ${MAX_BATCH} calls in order. Use summary for writes when no return values are needed. Each edit has its own undo unless grouped.`,
     inputSchema: {
         type: 'object',
         properties: {
@@ -36,6 +80,8 @@ const batchTool = {
                 },
             },
             stopOnError: { type: 'boolean', description: 'Stop at the first failing call (default true).' },
+            responseMode: { type: 'string', enum: ['full', 'summary'], description: 'All results (default) or counts plus indexed errors.' },
+            groupUndo: { type: 'boolean', description: 'One scene execution and undo for node_set_transform and component property writes. Supports node and component reads.' },
         },
         required: ['calls'],
         additionalProperties: false,
@@ -46,42 +92,63 @@ const batchTool = {
             throw new types_js_1.ToolInputError('"calls" must be a non-empty array.');
         if (calls.length > MAX_BATCH)
             throw new types_js_1.ToolInputError(`At most ${MAX_BATCH} calls per batch.`);
-        const stopOnError = args['stopOnError'] !== false;
-        const results = [];
-        for (const raw of calls) {
-            const call = (0, types_js_1.asObject)(raw);
-            const tool = typeof call['tool'] === 'string' ? call['tool'] : '';
-            if (tool === 'batch') {
-                results.push({ tool, ok: false, error: 'batch cannot be nested.' });
-            }
-            else {
-                try {
-                    const outcome = await (0, exports.callTool)(tool, call['args'], ctx);
-                    results.push('toolError' in outcome ? { tool, ok: false, error: outcome.toolError } : { tool, ok: true, result: outcome.result });
-                }
-                catch (err) {
-                    results.push({ tool, ok: false, error: err instanceof Error ? err.message : String(err) });
-                }
-            }
-            if (stopOnError && results[results.length - 1]?.['ok'] === false)
-                break;
-        }
-        const failed = results.filter((entry) => entry['ok'] === false).length;
-        return { ok: failed === 0, completed: results.length - failed, failed, remaining: calls.length - results.length, results };
+        const summary = (0, types_js_1.optionalEnum)(args, 'responseMode', ['full', 'summary']) === 'summary';
+        const stop = (0, types_js_1.optionalBoolean)(args, 'stopOnError') ?? true;
+        const results = await runCalls(calls, ctx, stop, summary, (0, types_js_1.optionalBoolean)(args, 'groupUndo') ?? false);
+        const errors = results.flatMap((entry, index) => entry.ok ? [] : [{ index, ...entry }]);
+        const failed = errors.length;
+        const counts = { ok: !failed, completed: results.length - failed, failed, remaining: calls.length - results.length };
+        if (summary && !failed)
+            return counts;
+        return { ...counts, results: summary ? errors : results };
     },
 };
-exports.TOOLS = [
-    ...editor_tools_js_1.editorTools,
-    ...scene_tools_js_1.sceneTools,
-    ...node_tools_js_1.nodeTools,
-    ...component_tools_js_1.componentTools,
-    ...prefab_tools_js_1.prefabTools,
-    ...asset_tools_js_1.assetTools,
-    ...script_tools_js_1.scriptTools,
-    ...build_tools_js_1.buildTools,
-    ...diagnostics_tools_js_1.diagnosticsTools,
-    batchTool,
-];
+const groups = {
+    editor: editor_tools_js_1.editorTools, scene: scene_tools_js_1.sceneTools, node: node_tools_js_1.nodeTools, component: component_tools_js_1.componentTools,
+    prefab: prefab_tools_js_1.prefabTools, asset: asset_tools_js_1.assetTools, script: [...script_tools_js_1.scriptTools, ...diagnostics_tools_js_1.diagnosticsTools], build: build_tools_js_1.buildTools,
+};
+const groupNames = Object.keys(groups);
+const manageTools = {
+    name: 'manage_tools',
+    description: 'List groups, set visible groups for this session or reset to all. Refresh tools/list after changes.',
+    inputSchema: {
+        type: 'object',
+        properties: {
+            action: { type: 'string', enum: ['list', 'set', 'reset'] },
+            groups: { type: 'array', items: { type: 'string', enum: groupNames } },
+        },
+        additionalProperties: false,
+    },
+    handler: async (args, ctx) => {
+        const action = (0, types_js_1.optionalEnum)(args, 'action', ['list', 'set', 'reset']) ?? 'list';
+        const enabled = ctx.enabledGroups;
+        if (action !== 'list') {
+            if (!enabled)
+                throw new types_js_1.ToolInputError('Group changes require an initialized MCP session.');
+            const names = action === 'reset' ? groupNames : (0, types_js_1.optionalArray)(args, 'groups');
+            if (!names || !names.every((name) => typeof name === 'string' && groupNames.includes(name))) {
+                throw new types_js_1.ToolInputError(`Provide groups from: ${groupNames.join(', ')}.`);
+            }
+            enabled.clear();
+            for (const name of names)
+                enabled.add(name);
+        }
+        return { enabled: [...(enabled ?? groupNames)], available: groupNames, toolCount: (0, exports.visibleTools)(ctx).length };
+    },
+};
+const core = [batchTool, manageTools];
+exports.TOOLS = [...Object.values(groups).flat(), ...core];
+const visibleTools = ({ enabledGroups }) => enabledGroups ? [...Object.entries(groups).flatMap(([name, tools]) => enabledGroups.has(name) ? tools : []), ...core] : exports.TOOLS;
+exports.visibleTools = visibleTools;
+const createToolSession = (ctx, query) => {
+    const selected = query.get('groups')?.split(',') ?? ctx.enabledGroups ?? groupNames;
+    for (const name of selected) {
+        if (!groupNames.includes(name))
+            throw new types_js_1.ToolInputError(`Unknown tool group "${name}".`);
+    }
+    return { ...ctx, enabledGroups: new Set(selected), fullResults: query.get('mode') === 'full' || !!ctx.fullResults };
+};
+exports.createToolSession = createToolSession;
 // Duplicate names would make tools/list ambiguous and the bug hard to see; fail loud at load.
 {
     const seen = new Set();
@@ -91,7 +158,13 @@ exports.TOOLS = [
         seen.add(tool.name);
     }
 }
-const findTool = (name) => exports.TOOLS.find((tool) => tool.name === name);
+const groupFor = new Map(Object.entries(groups).flatMap(([group, tools]) => tools.map(tool => [tool.name, group])));
+const findTool = (name, ctx) => {
+    const group = groupFor.get(name);
+    if (group && ctx?.enabledGroups && !ctx.enabledGroups.has(group))
+        return undefined;
+    return exports.TOOLS.find((tool) => tool.name === name);
+};
 exports.findTool = findTool;
 /**
  * Run a tool. Bad input (`ToolInputError`) is thrown so the protocol layer can
@@ -100,11 +173,11 @@ exports.findTool = findTool;
  * `isError: true` — the MCP convention for business errors.
  */
 const callTool = async (name, args, ctx) => {
-    const tool = (0, exports.findTool)(name);
+    const tool = (0, exports.findTool)(name, ctx);
     if (!tool)
         throw new types_js_1.ToolInputError(`Unknown tool: ${name}`);
     try {
-        return { result: await tool.handler((0, types_js_1.asObject)(args), ctx) };
+        return { result: await tool.handler(toolArgs(tool, args, ctx), ctx) };
     }
     catch (err) {
         if (err instanceof types_js_1.ToolInputError)

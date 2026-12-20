@@ -69,7 +69,8 @@ interface WebContentsLike {
  * editor and never builds one.
  */
 /** Scene-script methods that only read; every other one changes the scene and must leave an undo step. */
-const READ_ONLY = new Set(['sceneInfo', 'nodeTree', 'findNodes', 'getNode', 'listComponents', 'getComponentProperty', 'listComponentTypes', 'getPrefabInfo'])
+const READ_ONLY = new Set(['sceneInfo', 'nodeTree', 'findNodes', 'getNode', 'listComponents', 'getComponentProperty', 'listComponentTypes', 'getPrefabInfo', 'undoTargets'])
+export const isSceneRead = (method: string): boolean => READ_ONLY.has(method)
 
 export const createBridge = (): Bridge => {
   const editor = (globalThis as unknown as { Editor: EditorGlobal }).Editor
@@ -84,47 +85,41 @@ export const createBridge = (): Bridge => {
           args: [list],
         })
       const run = (): Promise<unknown> => call(method, args)
-      if (READ_ONLY.has(method)) return run()
+      const commands = method === 'runBatch' ? (args[0] as { commands: { method: string; options: unknown }[] }).commands : undefined
+      const writes = commands?.filter((command) => !isSceneRead(command.method))
+      if (isSceneRead(method) || writes?.length === 0) return run()
       // Direct engine edits bypass the editor's undo stack. Wrapping the call in the editor's own recording
       // (what its panels do) makes `undo` revert it. A recording only tracks the nodes it is given, not their
       // descendants, so give it every node the edit names plus that node's parent (covers create/delete/reparent).
       // A bare `snapshot` is the fallback: it adds no undo step for property edits.
       const request = (message: string, ...rest: unknown[]): Promise<unknown> => editor.Message.request('scene', message, ...rest)
-      const affected = async (): Promise<string[]> => {
-        const spec = (args[0] ?? {}) as Record<string, unknown>
-        const refs = [
-          { uuid: spec['uuid'], path: spec['path'] },
-          { uuid: spec['parentUuid'], path: spec['parentPath'] },
-        ].filter((ref) => ref.uuid || ref.path)
-        const uuids = new Set<string>()
-        for (const ref of refs) {
-          const node = (await call('getNode', [ref]).catch(() => null)) as { uuid?: string; path?: string } | null
-          if (!node?.uuid) continue
-          uuids.add(node.uuid)
-          const parentPath = (node.path ?? '').split('/').slice(0, -1).join('/')
-          const parent = parentPath ? ((await call('getNode', [{ path: parentPath }]).catch(() => null)) as { uuid?: string } | null) : null
-          const parentUuid = parent?.uuid ?? ((await request('query-node-tree').catch(() => null)) as { uuid?: string } | null)?.uuid
-          if (parentUuid) uuids.add(parentUuid)
-        }
-        return [...uuids]
-      }
       let undoId: unknown
       try {
-        const uuids = await affected()
+        // Keep property maps, scripts and new subtrees out of this extra IPC request.
+        const targets = (writes?.map((command) => command.options) ?? args).map((raw) => {
+          const { uuid, path, parentUuid, parentPath } = (raw ?? {}) as Record<string, unknown>
+          return { uuid, path, parentUuid, parentPath }
+        })
+        const uuids = await call('undoTargets', targets) as string[]
         if (uuids.length > 0) undoId = await request('begin-recording', uuids)
       } catch {
         undoId = undefined
       }
       const recording = undoId !== undefined && undoId !== null
+      if (writes && !recording) throw new Error('Cannot start grouped undo. No batch edits were run.')
+      let result: unknown
       try {
-        const result = await run()
-        if (recording) await request('end-recording', undoId).catch(() => undefined)
-        else await request('snapshot').catch(() => undefined)
-        return result
+        result = await run()
       } catch (err) {
         if (recording) await request('cancel-recording', undoId).catch(() => undefined)
         throw err
       }
+      if (recording) {
+        await request('end-recording', undoId).catch(() => {
+          if (writes) throw new Error('Batch ran but grouped undo could not be confirmed. Inspect changes before retrying.')
+        })
+      } else await request('snapshot').catch(() => undefined)
+      return result
     },
     selection: () => editor.Selection.getSelected('node'),
     select: (uuids) => {

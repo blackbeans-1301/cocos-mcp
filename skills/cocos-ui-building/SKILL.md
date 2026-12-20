@@ -48,9 +48,11 @@ Use `node_create_tree` for the structure, then a `batch` for layers and properti
 
 1. Create the tree under `Canvas` (names meaningful: `StartPanel`, `Title`, `PlayButton`, …) with the
    components each node needs.
-2. In a `batch`, per node: `node_set_transform` (`layer: 33554432`, `position`), then
+2. In a `batch` with `groupUndo: true` and `responseMode: "summary"`, use
+   `node_set_transform` (`layer: 33554432`, `position`), then
    `component_set_properties` (texts, sizes, colors).
-3. Read back with `node_tree` and check with `scene_screenshot`.
+3. Check the batch counts. Verify the changed subtree with `node_tree` and `includeTransform: true`
+   or check the layout with `scene_screenshot`.
 
 ## Design resolution
 

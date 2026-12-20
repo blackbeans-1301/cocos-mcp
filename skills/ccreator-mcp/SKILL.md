@@ -8,14 +8,16 @@ description: Core rules for driving a live Cocos Creator 3.8 editor through the 
 The tools act on the **project currently open in the editor**, not on files on disk. Every
 change is a live edit of the open scene or the asset database.
 
-## Before anything else
+## Check the target once
 
-1. `editor_status` — confirms the server works and shows the Creator version and project path. If it
+1. Use `editor_status` at the start of a session or after a reconnect to check the project path. If it
    fails, stop and tell the user to open the project in Creator and check the ccreator-mcp panel
    (Extension → ccreator-mcp). Do not fall back to editing `.scene`/`.prefab` files on disk: the editor
    will overwrite or ignore them.
-2. `scene_info` — which scene is open (and that one is open at all).
-3. `node_tree` — the hierarchy. Read it before changing anything; never guess node names or paths.
+2. For scene work, confirm the open scene with `scene_info` or the root of `node_tree`.
+   Recheck after a scene change. Skip hierarchy reads for unrelated asset and script work.
+3. Use `node_get` for a known target, `node_find` for a name or component, or `node_tree` for
+   the immediate children. Reuse verified IDs within the same edit. Never guess paths.
 
 ## Which skill next
 
@@ -35,7 +37,7 @@ change is a live edit of the open scene or the asset database.
   `<imageUuid>@f9941`.
 - **Components**: class name, `cc.Sprite` for engine classes, the bare class name for your own scripts. If
   a node has two components of one type, pass `index`.
-- A node's uuid **changes** after `prefab_create_from_node`. Re-read the tree instead of reusing old uuids.
+- A node's uuid **changes** after `prefab_create_from_node`. Look up the new uuid by path.
 
 ## Value formats (JSON in, engine values out)
 
@@ -48,20 +50,23 @@ Object references: `{"$asset": uuid|db://url}`, `{"$node": uuid|path}`,
 
 **Inspect → change → verify → save.**
 
-- Inspect with `node_tree`/`node_get`/`component_dump` before you set anything.
+- Inspect only the target. Use `component_get_property` for a known field and `component_dump` to discover fields.
 - Verify with a read (`node_get`, `component_get_property`) or `scene_screenshot`, not by assuming success.
 - **Edits are not saved automatically.** `scene_is_dirty` tells you; call `scene_save` when a unit of work is
   done and before `scene_open`/`scene_create` (those refuse while there are unsaved edits, unless `save: true`).
-- Mistakes: `editor_undo` / `editor_redo` undo the last scene edit. Each tool call, including each call inside
-  `batch`, is its own undo step.
+- Use `editor_undo` or `editor_redo` for scene edits. A grouped batch or multi-property write has one undo step.
 
 ## Efficiency
 
-- `batch` runs up to 50 calls in one request (stops at the first failure by default). Use it for a known
-  sequence of small steps; do not use it when a later call depends on an id returned by an earlier one.
+- `batch` takes up to 50 independent calls. For writes that need no returned IDs, use `responseMode: "summary"`.
+  For a single undo step across `node_set_transform`, `component_set_property` and `component_set_properties`,
+  add `groupUndo: true`. Check counts and error indices. Earlier successful edits survive a later error.
 - Prefer one-shot tools: `node_create_tree` over many `node_create`; `component_set_properties` over many
   `component_set_property`.
-- `node_tree` accepts `uuid`/`path` and `maxDepth`: read a subtree, not the whole scene, in big scenes.
+- `node_tree` defaults to one level. Both it and `node_find` support `uuid`/`path`, `maxDepth` and `maxNodes`.
+  Only fetch another page when needed by passing `nextCursor` as `cursor` with the same filters.
+  Use `includeTransform: true` only for layout work. Restart pagination after editing.
+- If a group is hidden, inspect `manage_tools` and keep existing groups when adding the one you need.
 - `asset_query` returns `{ total, returned, truncated, assets }`: if `truncated`, narrow the glob instead of
   raising the limit blindly.
 

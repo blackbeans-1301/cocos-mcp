@@ -17,6 +17,7 @@ exports.startMcpHttp = exports.MCP_PATH = void 0;
  */
 const crypto_1 = require("crypto");
 const http_1 = require("http");
+const index_js_1 = require("../tools/index.js");
 const protocol_js_1 = require("./protocol.js");
 /**
  * Session id generator. `crypto.randomUUID` only exists from Node 14.17 on and Creator 3.8.3 ships
@@ -79,7 +80,7 @@ const readBody = (req) => new Promise((resolve, reject) => {
     req.on('error', reject);
 });
 const startMcpHttp = async (ctx, options) => {
-    const sessions = new Set();
+    const sessions = new Map();
     const serverInfo = options.serverInfo;
     const handle = async (req, res) => {
         if (!LOOPBACK_NAMES.has(hostNameOf(req.headers.host))) {
@@ -90,14 +91,15 @@ const startMcpHttp = async (ctx, options) => {
             sendJson(res, 403, (0, protocol_js_1.invalidRequest)('Forbidden origin.'));
             return;
         }
-        const path = (req.url ?? '').split('?')[0];
+        const [path, query] = (req.url ?? '').split('?');
         if (path !== exports.MCP_PATH) {
             sendJson(res, 404, (0, protocol_js_1.invalidRequest)(`Not found: ${path}`));
             return;
         }
         const header = req.headers['mcp-session-id'];
         const sessionId = Array.isArray(header) ? header[0] : header;
-        if (sessionId !== undefined && !sessions.has(sessionId)) {
+        const existing = sessionId === undefined ? undefined : sessions.get(sessionId);
+        if (sessionId !== undefined && !existing) {
             sendJson(res, 404, (0, protocol_js_1.invalidRequest)('Unknown session.'));
             return;
         }
@@ -124,10 +126,19 @@ const startMcpHttp = async (ctx, options) => {
             sendJson(res, 400, (0, protocol_js_1.parseError)());
             return;
         }
-        const result = await (0, protocol_js_1.handleMessage)(parsed, ctx, serverInfo, randomUUID);
+        let client;
+        try {
+            const initializing = typeof parsed === 'object' && parsed !== null && 'method' in parsed && parsed.method === 'initialize';
+            client = initializing ? (0, index_js_1.createToolSession)(ctx, new URLSearchParams(query)) : existing ?? ctx;
+        }
+        catch (err) {
+            sendJson(res, 400, (0, protocol_js_1.invalidRequest)(err instanceof Error ? err.message : String(err)));
+            return;
+        }
+        const result = await (0, protocol_js_1.handleMessage)(parsed, client, serverInfo, randomUUID);
         const headers = {};
         if (result.newSessionId !== undefined) {
-            sessions.add(result.newSessionId);
+            sessions.set(result.newSessionId, client);
             headers['mcp-session-id'] = result.newSessionId;
         }
         if (result.body === null) {
