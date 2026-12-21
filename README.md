@@ -18,10 +18,10 @@ AI client  ──HTTP (127.0.0.1)──►  ccreator-mcp (in the editor)  ──
    Claude Code / Cursor                /mcp endpoint                    scene · assets · build
 ```
 
-- **73 tools** for editing, inspection, builds, diagnostics, batching and session configuration.
+- **78 tools** for editing, inspection, builds, diagnostics, batching and Code Mode.
 - **Streamable HTTP** on `http://127.0.0.1:3945/mcp` — attaches to a running editor.
-- **Zero runtime dependencies** — the MCP protocol and the HTTP transport are a
-  small hand-written subset, so nothing extra is bundled into the editor.
+- **Self-contained extension**. Code Mode loads bundled QuickJS WASM on demand.
+  No extra server or npm installation is required in the editor.
 - **Loopback only** — binds `127.0.0.1` and rejects non-loopback `Origin`/`Host`.
 
 ## Requirements
@@ -110,6 +110,59 @@ shows whether the server is running, the endpoint, the tool count, and lets you
 turn the server on/off, change the port, copy a ready-to-paste client config,
 configure your coding agents, and restart the server.
 
+## Code Mode
+
+Use the normal `/mcp` URL for all tools. For a small initial catalog use
+`http://127.0.0.1:3945/mcp?profile=code`. This advertises four tools.
+
+| Tool | Use |
+|---|---|
+| `search_tools` | Search enabled operations with `{"query":"node find","limit":5}`. Omit the query and use `limit: 100` for a list. |
+| `get_tool_definition` | Request `{"name":"node_find","schema":true}` for the TypeScript input signature and full JSON constraints. |
+| `execute_code` | Run a synchronous JavaScript function body. Use `tools.name(args)`, `input` and an explicit `return`. |
+| `manage_tools` | Change which groups the workflow can use for this session. |
+
+The code profile exposes the same four tools even with `&groups=editor,scene,node,component`.
+In the normal profile include the `code` group when filtering if you need discovery and execution.
+Search results marked `direct` require the normal endpoint. For example, raw scripts, component
+method invocation, file writes and project builds stay outside the workflow API.
+
+Example arguments for `execute_code` to count buttons without returning a hierarchy
+
+```json
+{
+  "input": {"path": "Canvas"},
+  "code": "return tools.node_find({path: input.path, component: 'cc.Button', countOnly: true})"
+}
+```
+
+For a write, set `allowWrites: true` on that request. The following function body groups the changes
+into one undo step and refuses a partial page.
+
+```js
+const page = tools.node_find({path: input.path, name: "Icon", maxNodes: 49, fields: ["uuid"]})
+if (page.hasMore) throw Error("Narrow the scope before editing")
+if (!page.nodes.length) return {completed: 0}
+const calls = page.nodes.map(({uuid}) => ({
+  tool: "node_set_transform", args: {uuid, active: false}
+}))
+return tools.batch({calls, groupUndo: true, responseMode: "summary"})
+```
+
+**Limits and side effects**
+
+- Each request runs in a new worker with [QuickJS](https://github.com/justjake/quickjs-emscripten)
+  and a 16 MiB guest heap. No Node globals, direct Editor access or persistent guest state.
+  Only JSON crosses the tool boundary. Keep untrusted data in `input`, separate from source.
+- The host checks the enabled groups and an explicit operation list, including each call in a batch.
+  A workflow may issue 50 operations total, so the example allows at most 49 writes after one read.
+- The default deadline is 5 seconds including worker startup and Editor calls. Set `timeoutMs`
+  up to 30000. Limits are 32 KiB of code, 64 KiB each for input, individual tool arguments and
+  final JSON, and 1 MiB per intermediate reply. At most four workflows can run concurrently.
+- A thrown error or timeout stops future calls. An Editor request already dispatched may finish
+  after timeout. Check the target before retrying. Saving still requires `scene_save`.
+  Use direct tools for individual edits to avoid the overhead of starting a worker.
+
 ## Compact responses and migration from 0.1
 
 The default endpoint uses compact JSON and short results. Clients that rely on the old result
@@ -134,6 +187,12 @@ Restart after edits. A depth limit excludes deeper descendants from all pages.
 Full mode without `cursor` or `maxNodes` returns the old nested tree (default depth 6) or the
 full array of matches. Supplying either paging option gives flat pages even in full mode.
 Page sizes range from 1 to 500. Narrow a search by `uuid`, `path` or `maxDepth`.
+
+For `node_tree`, `node_find` and `asset_query`, use `fields: ["uuid","name"]` for selected keys
+or `countOnly: true` for `{count}` across all matches within scope. Counts ignore pagination.
+Explicit node fields take precedence over transform and component flags and always give a flat page.
+Use `component_schema` with a node and component type for the TypeScript property names, types,
+enum values and readonly flags. Use `component_dump` when current values matter.
 
 ### Edits and batching
 
@@ -168,7 +227,7 @@ uses that tool's selected mode. For a set of known writes, a request can look li
 ### Choosing tool groups
 
 For scene work, connect to `http://127.0.0.1:3945/mcp?groups=editor,scene,node,component`.
-The optional groups are `editor`, `scene`, `node`, `component`, `prefab`, `asset`, `script`
+The optional groups are `code`, `editor`, `scene`, `node`, `component`, `prefab`, `asset`, `script`
 (includes diagnostics) and `build`. All are enabled by default. `batch` and `manage_tools` remain visible.
 
 Use `manage_tools` with `{"action":"list"}`, `{"action":"set","groups":["editor","asset"]}`
@@ -176,6 +235,31 @@ or `{"action":"reset"}` to restore all groups. Changes affect only the current M
 Refresh `tools/list` after changing groups. The server does not push list notifications.
 Use the URL option for clients that cache tool definitions at startup. Groups are a discovery
 preference and provide no security isolation.
+
+### Dependent batch calls
+
+Use a single-key object `{"$ref":"0.uuid"}` inside arguments to select a previous result by
+zero-based call number. Dot paths may include array indices. References work in summary mode.
+Calls execute sequentially with separate undo steps. Grouped undo requires known targets up front.
+The combined size of copied values is limited to 1 MiB.
+
+```json
+{
+  "calls": [
+    {"tool":"node_create","args":{"name":"Title","parentPath":"Canvas","components":["cc.Label"]}},
+    {"tool":"component_set_property","args":{"uuid":{"$ref":"0.uuid"},"type":"cc.Label","property":"string","value":"Play"}}
+  ]
+}
+```
+
+### Import settings
+
+Use `asset_import_settings` with the parent asset `uuid` or `url` to inspect supported values,
+current settings and sub-asset IDs. Pass `subId` to target a texture or sprite frame. Supported
+importers include image, texture, sprite-frame, FBX and glTF. Use the returned schema for keys.
+For example, supply `"settings":{"minfilter":"nearest","magfilter":"nearest"}` on a texture.
+Use `dryRun: true` to preview changes. A changed patch saves the parent metadata once and reimports
+the asset. These are asset database changes outside scene undo. Code Mode classifies this tool as a write.
 
 ## Tools
 
@@ -199,7 +283,7 @@ open a save dialog that blocks the editor) — pass `save: true` to save it firs
 node (`uuid`/`path`).
 
 **Component** — `component_list`, `component_add`, `component_remove`,
-`component_get_property`, `component_set_property`, `component_set_properties`,
+`component_schema`, `component_get_property`, `component_set_property`, `component_set_properties`,
 `component_call_method`, `component_types`, `component_dump` (every property with type, value,
 enum choices). Setting or reading a property the component does not have is an error.
 
@@ -208,7 +292,7 @@ enum choices). Setting or reading a property the component does not have is an e
 
 **Asset** — `asset_query`, `asset_info`, `asset_create`, `asset_save`,
 `asset_move`, `asset_delete`, `asset_reimport`, `asset_open`, `asset_read`,
-`asset_import`, `asset_copy`, `asset_mkdir`, `asset_dependencies`, `asset_refresh`,
+`asset_import`, `asset_import_settings`, `asset_copy`, `asset_mkdir`, `asset_dependencies`, `asset_refresh`,
 `asset_meta_get`, `asset_meta_set` (import settings). `asset_query` hides sub-assets unless you pass
 a `type` and returns `{ total, returned, truncated, assets }`.
 
@@ -289,7 +373,7 @@ server in the panel) when you are not using it.
 ## Development
 
 ```bash
-npm run build      # tsc → dist/
+npm run build      # tsc and the standalone QuickJS bundle → dist/
 npm run typecheck  # tsc --noEmit
 npm test           # node --test (protocol + HTTP transport, fake bridge)
 ```

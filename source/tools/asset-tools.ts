@@ -5,6 +5,8 @@
  */
 import { existsSync, readFileSync, statSync } from 'fs'
 import type { ToolDef, ToolContext } from './types.js'
+import { projection, projectionSchema } from './types.js'
+import { importSettings } from './import-settings.js'
 import { defined, JSON_VALUE, optionalBoolean, optionalNumber, optionalObject, optionalString, requireString, ToolInputError } from './types.js'
 
 /** Accept a uuid or a db:// url (asset-db accepts either in most messages). */
@@ -63,7 +65,24 @@ const mergeDeep = (base: unknown, patch: unknown): unknown => {
 }
 const isPlain = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 
+const ASSET_FIELDS = ['uuid', 'name', 'type', 'url']
 export const assetTools: ToolDef[] = [
+  {
+    name: 'asset_import_settings',
+    description: 'Inspect or patch image, texture, sprite-frame, FBX and glTF import settings. Omit settings for allowed keys and sub-assets. Changes reimport the asset.',
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        uuid: { type: 'string' }, url: { type: 'string' },
+        subId: { type: 'string', description: 'Sub-asset key on parent metadata.' },
+        settings: { type: 'object' }, dryRun: { type: 'boolean' },
+      },
+    },
+    handler: async (args, ctx) => {
+      const info = await requireAssetInfo(ctx, target(args))
+      return importSettings(requireString(info, 'uuid'), args, ctx)
+    },
+  },
   {
     name: 'asset_query',
     description:
@@ -71,6 +90,7 @@ export const assetTools: ToolDef[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        ...projectionSchema(ASSET_FIELDS),
         pattern: { type: 'string', description: 'Glob over db:// urls, e.g. db://assets/**/*.png.' },
         type: { type: 'string', description: 'Asset type, e.g. cc.Texture2D.' },
         limit: { type: 'number', description: 'Max assets to return (default 100).' },
@@ -79,12 +99,16 @@ export const assetTools: ToolDef[] = [
       additionalProperties: false,
     },
     handler: async (args, ctx) => {
+      const { fields, countOnly } = projection(args, ASSET_FIELDS)
       const type = optionalString(args, 'type')
       const includeSub = optionalBoolean(args, 'includeSubAssets') ?? type !== undefined
       const all = (await queryAssets(ctx, optionalString(args, 'pattern'), type)) as Array<Record<string, unknown>>
       const matches = includeSub ? all : all.filter((asset) => !String(asset['uuid'] ?? '').includes('@'))
       const limit = Math.max(1, optionalNumber(args, 'limit') ?? 100)
-      return { total: matches.length, returned: Math.min(limit, matches.length), truncated: matches.length > limit, assets: matches.slice(0, limit) }
+      if (countOnly) return { count: matches.length }
+      const assets = matches.slice(0, limit).map(asset =>
+        fields ? Object.fromEntries(fields.map(field => [field, asset[field]])) : asset)
+      return { total: matches.length, returned: assets.length, truncated: matches.length > assets.length, assets }
     },
   },
   {

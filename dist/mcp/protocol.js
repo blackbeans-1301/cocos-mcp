@@ -42,7 +42,9 @@ newSessionId) => {
                     protocolVersion: negotiateProtocolVersion(raw['params']),
                     capabilities: { tools: {} },
                     serverInfo,
-                    instructions: INSTRUCTIONS,
+                    instructions: ctx.codeOnly
+                        ? 'Use search_tools and get_tool_definition, then execute_code with synchronous tools.name(args). Return only the fields needed.'
+                        : INSTRUCTIONS,
                 }),
                 newSessionId: newSessionId(),
             };
@@ -63,6 +65,9 @@ newSessionId) => {
             const name = params['name'];
             if (typeof name !== 'string')
                 return { body: failure(id, INVALID_PARAMS, '"name" is required.') };
+            if (ctx.codeOnly && !(0, index_js_1.visibleTools)(ctx).some(tool => tool.name === name)) {
+                return { body: failure(id, INVALID_PARAMS, 'Code profile requires execute_code. Use search_tools to discover available operations.') };
+            }
             try {
                 const called = await (0, index_js_1.callTool)(name, params['arguments'], ctx);
                 if ('toolError' in called) {

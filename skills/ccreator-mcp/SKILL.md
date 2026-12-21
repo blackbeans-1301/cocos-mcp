@@ -8,6 +8,16 @@ description: Core rules for driving a live Cocos Creator 3.8 editor through the 
 The tools act on the **project currently open in the editor**, not on files on disk. Every
 change is a live edit of the open scene or the asset database.
 
+## Choose a workflow
+
+- If only four tools are visible, use `search_tools` and `get_tool_definition` for discovery.
+  Call `execute_code` with a synchronous JS function body, e.g. `return tools.editor_status()`.
+  Use `tools.name(args)` for each operation in the same workflow. Keep external data in `input`.
+- Prefer direct tools for single operations. Use Code Mode to filter intermediate results and
+  chain calls that depend on earlier values. Return a short JSON result with any errors.
+- Only enable `allowWrites` for requested changes. Inspect before retrying after a failure or timeout.
+  Workflows have a 50-operation budget including individual batch steps. No promises or raw scripts.
+
 ## Check the target once
 
 1. Use `editor_status` at the start of a session or after a reconnect to check the project path. If it
@@ -50,7 +60,8 @@ Object references: `{"$asset": uuid|db://url}`, `{"$node": uuid|path}`,
 
 **Inspect → change → verify → save.**
 
-- Inspect only the target. Use `component_get_property` for a known field and `component_dump` to discover fields.
+- Inspect only the target. Use `component_schema` for field names and types, `component_get_property`
+  for one known value and `component_dump` when you need all current values.
 - Verify with a read (`node_get`, `component_get_property`) or `scene_screenshot`, not by assuming success.
 - **Edits are not saved automatically.** `scene_is_dirty` tells you; call `scene_save` when a unit of work is
   done and before `scene_open`/`scene_create` (those refuse while there are unsaved edits, unless `save: true`).
@@ -58,12 +69,14 @@ Object references: `{"$asset": uuid|db://url}`, `{"$node": uuid|path}`,
 
 ## Efficiency
 
-- `batch` takes up to 50 independent calls. For writes that need no returned IDs, use `responseMode: "summary"`.
+- `batch` takes up to 50 calls. Reference a prior result in arguments with `{"$ref":"0.uuid"}`
+  when using separate undo steps. For writes that need no returned IDs, use `responseMode: "summary"`.
   For a single undo step across `node_set_transform`, `component_set_property` and `component_set_properties`,
   add `groupUndo: true`. Check counts and error indices. Earlier successful edits survive a later error.
 - Prefer one-shot tools: `node_create_tree` over many `node_create`; `component_set_properties` over many
   `component_set_property`.
 - `node_tree` defaults to one level. Both it and `node_find` support `uuid`/`path`, `maxDepth` and `maxNodes`.
+  Use `fields: ["uuid","path"]` for targets or `countOnly: true` for counts. These also work with `asset_query`.
   Only fetch another page when needed by passing `nextCursor` as `cursor` with the same filters.
   Use `includeTransform: true` only for layout work. Restart pagination after editing.
 - If a group is hidden, inspect `manage_tools` and keep existing groups when adding the one you need.

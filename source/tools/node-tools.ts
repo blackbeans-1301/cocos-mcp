@@ -4,6 +4,7 @@
  * `Canvas/Player`).
  */
 import type { ToolDef, ToolContext } from './types.js'
+import { projection, projectionSchema } from './types.js'
 import { defined, JSON_VALUE, MODE, resultMode, sceneOperation, optionalArray, optionalBoolean, optionalNumber, optionalString, requireString, ToolInputError } from './types.js'
 
 const VEC3 = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 }
@@ -19,7 +20,9 @@ const REF_PROPS = {
   path: { type: 'string' },
 } as const
 
+const NODE_FIELDS = ['uuid', 'name', 'path', 'childCount', 'components', 'active', 'activeInHierarchy', 'layer', 'position', 'rotation', 'scale']
 const PAGE = {
+  ...projectionSchema(NODE_FIELDS),
   mode: MODE,
   maxNodes: { type: 'integer', minimum: 1, maximum: 500, description: 'Page size, default 50.' },
   cursor: { type: 'integer', minimum: 0, description: 'Pass nextCursor to continue.' },
@@ -37,7 +40,7 @@ const page = (args: Record<string, unknown>) => {
     if (n !== undefined && (!Number.isSafeInteger(n) || n < 0)) throw new ToolInputError(`"${name}" must be a nonnegative integer.`)
   }
   return defined({
-    ...resultMode(args), maxNodes, cursor, maxDepth,
+    ...resultMode(args), ...projection(args, NODE_FIELDS), maxNodes, cursor, maxDepth,
     includeTransform: optionalBoolean(args, 'includeTransform'),
     includeComponents: optionalBoolean(args, 'includeComponents'),
   })

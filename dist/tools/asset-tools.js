@@ -8,10 +8,12 @@ exports.assetTools = exports.requireAssetInfo = exports.queryAssets = exports.sl
  */
 const fs_1 = require("fs");
 const types_js_1 = require("./types.js");
+const import_settings_js_1 = require("./import-settings.js");
+const types_js_2 = require("./types.js");
 /** Accept a uuid or a db:// url (asset-db accepts either in most messages). */
 const target = (args) => {
-    const uuid = (0, types_js_1.optionalString)(args, 'uuid');
-    const url = (0, types_js_1.optionalString)(args, 'url');
+    const uuid = (0, types_js_2.optionalString)(args, 'uuid');
+    const url = (0, types_js_2.optionalString)(args, 'url');
     if (!uuid && !url)
         throw new Error('Provide "uuid" or "url".');
     return uuid ?? url;
@@ -45,7 +47,7 @@ const slimAssets = (raw) => Array.isArray(raw)
     : raw;
 exports.slimAssets = slimAssets;
 /** `query-assets` filters by `ccType`/`pattern`; an unknown `type` key is silently ignored. */
-const queryAssets = async (ctx, pattern, ccType) => (0, exports.slimAssets)(await ctx.bridge.request('asset-db', 'query-assets', (0, types_js_1.defined)({ pattern: pattern ?? 'db://assets/**', ccType })));
+const queryAssets = async (ctx, pattern, ccType) => (0, exports.slimAssets)(await ctx.bridge.request('asset-db', 'query-assets', (0, types_js_2.defined)({ pattern: pattern ?? 'db://assets/**', ccType })));
 exports.queryAssets = queryAssets;
 /** Read the asset-db record, failing loudly when there is none (asset-db answers `null`). */
 const requireAssetInfo = async (ctx, ref) => {
@@ -65,13 +67,31 @@ const mergeDeep = (base, patch) => {
     return out;
 };
 const isPlain = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const ASSET_FIELDS = ['uuid', 'name', 'type', 'url'];
 exports.assetTools = [
+    {
+        name: 'asset_import_settings',
+        description: 'Inspect or patch image, texture, sprite-frame, FBX and glTF import settings. Omit settings for allowed keys and sub-assets. Changes reimport the asset.',
+        inputSchema: {
+            type: 'object', additionalProperties: false,
+            properties: {
+                uuid: { type: 'string' }, url: { type: 'string' },
+                subId: { type: 'string', description: 'Sub-asset key on parent metadata.' },
+                settings: { type: 'object' }, dryRun: { type: 'boolean' },
+            },
+        },
+        handler: async (args, ctx) => {
+            const info = await (0, exports.requireAssetInfo)(ctx, target(args));
+            return (0, import_settings_js_1.importSettings)((0, types_js_2.requireString)(info, 'uuid'), args, ctx);
+        },
+    },
     {
         name: 'asset_query',
         description: 'Query assets by glob pattern and/or asset type (e.g. "cc.Texture2D", "cc.AudioClip", "cc.SpriteFrame"). Sub-assets (a texture\'s spriteFrame/texture) are left out unless you pass a type or includeSubAssets. Returns { total, returned, truncated, assets }.',
         inputSchema: {
             type: 'object',
             properties: {
+                ...(0, types_js_1.projectionSchema)(ASSET_FIELDS),
                 pattern: { type: 'string', description: 'Glob over db:// urls, e.g. db://assets/**/*.png.' },
                 type: { type: 'string', description: 'Asset type, e.g. cc.Texture2D.' },
                 limit: { type: 'number', description: 'Max assets to return (default 100).' },
@@ -80,12 +100,16 @@ exports.assetTools = [
             additionalProperties: false,
         },
         handler: async (args, ctx) => {
-            const type = (0, types_js_1.optionalString)(args, 'type');
-            const includeSub = (0, types_js_1.optionalBoolean)(args, 'includeSubAssets') ?? type !== undefined;
-            const all = (await (0, exports.queryAssets)(ctx, (0, types_js_1.optionalString)(args, 'pattern'), type));
+            const { fields, countOnly } = (0, types_js_1.projection)(args, ASSET_FIELDS);
+            const type = (0, types_js_2.optionalString)(args, 'type');
+            const includeSub = (0, types_js_2.optionalBoolean)(args, 'includeSubAssets') ?? type !== undefined;
+            const all = (await (0, exports.queryAssets)(ctx, (0, types_js_2.optionalString)(args, 'pattern'), type));
             const matches = includeSub ? all : all.filter((asset) => !String(asset['uuid'] ?? '').includes('@'));
-            const limit = Math.max(1, (0, types_js_1.optionalNumber)(args, 'limit') ?? 100);
-            return { total: matches.length, returned: Math.min(limit, matches.length), truncated: matches.length > limit, assets: matches.slice(0, limit) };
+            const limit = Math.max(1, (0, types_js_2.optionalNumber)(args, 'limit') ?? 100);
+            if (countOnly)
+                return { count: matches.length };
+            const assets = matches.slice(0, limit).map(asset => fields ? Object.fromEntries(fields.map(field => [field, asset[field]])) : asset);
+            return { total: matches.length, returned: assets.length, truncated: matches.length > assets.length, assets };
         },
     },
     {
@@ -107,7 +131,7 @@ exports.assetTools = [
             additionalProperties: false,
         },
         handler: async (args, ctx) => {
-            const url = (0, types_js_1.optionalString)(args, 'url') ?? 'db://assets';
+            const url = (0, types_js_2.optionalString)(args, 'url') ?? 'db://assets';
             await ctx.bridge.request('asset-db', 'refresh-asset', url);
             return { ok: true, refreshed: url };
         },
@@ -142,9 +166,9 @@ exports.assetTools = [
             additionalProperties: false,
         },
         handler: async (args, ctx) => {
-            const patch = (0, types_js_1.optionalObject)(args, 'userData');
+            const patch = (0, types_js_2.optionalObject)(args, 'userData');
             if (!patch)
-                throw new types_js_1.ToolInputError('"userData" must be an object.');
+                throw new types_js_2.ToolInputError('"userData" must be an object.');
             const info = await (0, exports.requireAssetInfo)(ctx, target(args));
             const meta = (await ctx.bridge.request('asset-db', 'query-asset-meta', info['uuid']));
             if (!meta)
@@ -162,19 +186,19 @@ exports.assetTools = [
             type: 'object',
             properties: {
                 url: { type: 'string', description: 'e.g. db://assets/data/level.json' },
-                content: { ...types_js_1.JSON_VALUE, description: 'Raw content (string, or JSON value).' },
+                content: { ...types_js_2.JSON_VALUE, description: 'Raw content (string, or JSON value).' },
             },
             required: ['url'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => ctx.bridge.request('asset-db', 'create-asset', (0, types_js_1.requireString)(args, 'url'), (0, exports.toContent)(args['content']), { overwrite: true }),
+        handler: (args, ctx) => ctx.bridge.request('asset-db', 'create-asset', (0, types_js_2.requireString)(args, 'url'), (0, exports.toContent)(args['content']), { overwrite: true }),
     },
     {
         name: 'asset_save',
         description: 'Overwrite an asset with new raw content.',
         inputSchema: {
             type: 'object',
-            properties: { uuid: { type: 'string' }, url: { type: 'string' }, content: types_js_1.JSON_VALUE },
+            properties: { uuid: { type: 'string' }, url: { type: 'string' }, content: types_js_2.JSON_VALUE },
             required: ['content'],
             additionalProperties: false,
         },
@@ -189,7 +213,7 @@ exports.assetTools = [
             required: ['source', 'target'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => confirm(ctx.bridge.request('asset-db', 'move-asset', (0, types_js_1.requireString)(args, 'source'), (0, types_js_1.requireString)(args, 'target'), { overwrite: true }), { moved: (0, types_js_1.requireString)(args, 'source'), to: (0, types_js_1.requireString)(args, 'target') }),
+        handler: (args, ctx) => confirm(ctx.bridge.request('asset-db', 'move-asset', (0, types_js_2.requireString)(args, 'source'), (0, types_js_2.requireString)(args, 'target'), { overwrite: true }), { moved: (0, types_js_2.requireString)(args, 'source'), to: (0, types_js_2.requireString)(args, 'target') }),
     },
     {
         name: 'asset_delete',
@@ -237,7 +261,7 @@ exports.assetTools = [
             const file = await (0, exports.assetFile)(ctx, args);
             if (!(0, fs_1.existsSync)(file) || !(0, fs_1.statSync)(file).isFile())
                 throw new Error(`Not a file: ${file}`);
-            const max = (0, types_js_1.optionalNumber)(args, 'maxBytes') ?? 1048576;
+            const max = (0, types_js_2.optionalNumber)(args, 'maxBytes') ?? 1048576;
             if ((0, fs_1.statSync)(file).size > max)
                 throw new Error(`File is larger than ${max} bytes; raise "maxBytes" to read it.`);
             const buffer = (0, fs_1.readFileSync)(file);
@@ -259,10 +283,10 @@ exports.assetTools = [
             additionalProperties: false,
         },
         handler: (args, ctx) => {
-            const source = (0, types_js_1.requireString)(args, 'source');
+            const source = (0, types_js_2.requireString)(args, 'source');
             if (!(0, fs_1.existsSync)(source))
                 throw new Error(`No such file: ${source}`);
-            return ctx.bridge.request('asset-db', 'import-asset', source, (0, types_js_1.requireString)(args, 'url'), { overwrite: true });
+            return ctx.bridge.request('asset-db', 'import-asset', source, (0, types_js_2.requireString)(args, 'url'), { overwrite: true });
         },
     },
     {
@@ -274,7 +298,7 @@ exports.assetTools = [
             required: ['source', 'target'],
             additionalProperties: false,
         },
-        handler: (args, ctx) => ctx.bridge.request('asset-db', 'copy-asset', (0, types_js_1.requireString)(args, 'source'), (0, types_js_1.requireString)(args, 'target')),
+        handler: (args, ctx) => ctx.bridge.request('asset-db', 'copy-asset', (0, types_js_2.requireString)(args, 'source'), (0, types_js_2.requireString)(args, 'target')),
     },
     {
         name: 'asset_mkdir',
@@ -286,7 +310,7 @@ exports.assetTools = [
             additionalProperties: false,
         },
         handler: async (args, ctx) => {
-            const url = (0, types_js_1.requireString)(args, 'url');
+            const url = (0, types_js_2.requireString)(args, 'url');
             // `create-asset` with null content creates a *folder*, but on a url that already exists Creator 3.8.3
             // does not answer at all (its overwrite dialog waits for a click), which would hang the caller forever.
             const existing = (await ctx.bridge.request('asset-db', 'query-asset-info', url));

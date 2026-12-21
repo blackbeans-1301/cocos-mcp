@@ -337,7 +337,8 @@ const tree = (node: Any, depth: number, maxDepth: number, options: Any): Record<
 const queryNodes = (options: Any, search: boolean) => {
   const root = options.uuid || options.path ? resolveNode(options) : scene()
   const full = options.mode === 'full'
-  const legacy = full && options.maxNodes === undefined && options.cursor === undefined
+  const fields = options.fields as string[] | undefined
+  const legacy = full && !fields && !options.countOnly && options.maxNodes === undefined && options.cursor === undefined
   const maxDepth = options.maxDepth ?? (search ? Infinity : full ? 6 : 1)
   if (legacy && !search) return tree(root, 0, maxDepth, options)
 
@@ -345,13 +346,32 @@ const queryNodes = (options: Any, search: boolean) => {
   const cursor = options.cursor ?? 0
   const nodes: Record<string, unknown>[] = []
   let skipped = 0
+  let count = 0
   const visit = (node: Any, depth: number): boolean => {
     if ((!options.name || node.name.includes(options.name)) &&
         (!options.component || componentTypes(node).includes(options.component))) {
-      if (skipped < cursor) skipped++
+      if (options.countOnly) count++
+      else if (skipped < cursor) skipped++
       else {
         if (nodes.length >= limit) return true
-        nodes.push(full ? nodeDump(node, options.includeComponents !== false, options.includeTransform !== false) : {
+        if (fields) {
+          const row: Record<string, unknown> = {}
+          for (const field of fields) {
+            switch (field) {
+              case 'uuid': row.uuid = uuidOf(node); break
+              case 'path': row.path = pathOf(node); break
+              case 'childCount': row.childCount = visibleChildren(node).length; break
+              case 'components': row.components = componentTypes(node); break
+              case 'position': case 'rotation': case 'scale': {
+                const v = field === 'rotation' ? node.eulerAngles : node[field]
+                row[field] = { x: v.x, y: v.y, z: v.z }
+                break
+              }
+              case 'name': case 'active': case 'activeInHierarchy': case 'layer': row[field] = node[field]; break
+            }
+          }
+          nodes.push(row)
+        } else nodes.push(full ? nodeDump(node, options.includeComponents !== false, options.includeTransform !== false) : {
           ...nodeRef(node),
           name: node.name,
           childCount: visibleChildren(node).length,
@@ -368,6 +388,7 @@ const queryNodes = (options: Any, search: boolean) => {
     return false
   }
   const hasMore = visit(root, 0)
+  if (options.countOnly) return { count }
   return legacy ? nodes : { nodes, hasMore, ...(hasMore ? { nextCursor: cursor + nodes.length } : {}) }
 }
 

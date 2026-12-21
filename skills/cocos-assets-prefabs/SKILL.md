@@ -17,6 +17,13 @@ Assumes `ccreator-mcp` was read.
 - `asset_info` for the record, `asset_read` for text content (scripts, JSON, scenes, prefabs; binary is refused),
   `asset_dependencies` for what it uses (`users: true` for what uses it).
 
+## Import settings
+
+Use `asset_import_settings` with the parent asset URL to inspect the importer, available keys and
+sub-asset IDs. For texture or sprite frame changes pass the matching `subId`. Preview the requested
+`settings` with `dryRun: true` and check changed keys before applying. Re-read to verify. Asset changes
+are outside scene undo. Use `asset_meta_get` for importers without a dedicated schema.
+
 ## Getting files in
 
 | Goal | Tool |

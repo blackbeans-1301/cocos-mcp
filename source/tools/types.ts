@@ -1,7 +1,6 @@
 /**
  * Shared types for the MCP tool layer, plus the small argument helpers the tools
- * use. Kept dependency-free (no zod): the tool set is fixed and JSON Schema is
- * written by hand, so the extension ships with no runtime dependencies at all.
+ * use. The registry uses hand-written JSON Schema. QuickJS is bundled separately.
  */
 import type { Bridge } from '../bridge.js'
 
@@ -17,6 +16,9 @@ export interface ToolContext {
   /** Per-client discovery preferences. Absent for stateless requests. */
   enabledGroups?: Set<string>
   fullResults?: boolean
+  codeOnly?: boolean
+  /** Prevent starting more steps of a workflow after its deadline. */
+  checkDeadline?: () => void
 }
 
 export interface ToolDef {
@@ -47,6 +49,20 @@ export const sceneOperation = (method: string, prepare: SceneOperation['prepare'
 
 export const MODE = { type: 'string', enum: ['summary', 'full'] }
 export const resultMode = (args: Args): Args => defined({ mode: optionalEnum(args, 'mode', ['summary', 'full']) })
+
+export const projectionSchema = (fields: string[]) => ({
+  fields: { type: 'array', items: { type: 'string', enum: fields }, minItems: 1, uniqueItems: true },
+  countOnly: { type: 'boolean', description: 'Count every match, ignoring pagination.' },
+})
+
+export const projection = (args: Args, allowed: string[]) => {
+  const fields = optionalArray(args, 'fields')
+  if (fields && (!fields.length || new Set(fields).size !== fields.length ||
+      fields.some(name => typeof name !== 'string' || !allowed.includes(name)))) {
+    throw new ToolInputError(`Choose distinct fields from: ${allowed.join(', ')}.`)
+  }
+  return defined({ fields: fields as string[] | undefined, countOnly: optionalBoolean(args, 'countOnly') })
+}
 
 /**
  * Schema of a free-form JSON value. The explicit type list matters: some clients treat a property with no `type`

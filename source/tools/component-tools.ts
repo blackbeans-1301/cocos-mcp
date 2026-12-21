@@ -68,33 +68,59 @@ export const dumpProperty = (name: string, entry: Json): Json => {
   }
 }
 
+/** Filter the inspector dump before expanding arrays or reading any property values. */
+const inspect = async (args: Json, ctx: ToolContext) => {
+  const type = requireString(args, 'type')
+  const node = (await call(ctx, 'getNode', defined({ uuid: optionalString(args, 'uuid'), path: optionalString(args, 'path') }))) as { uuid: string; path: string }
+  const dump = (await ctx.bridge.request('scene', 'query-node', node.uuid)) as { __comps__?: Json[] } | null
+  const index = optionalNumber(args, 'index') ?? 0
+  const chosen = dump?.__comps__?.filter(comp => comp.type === type)[index]
+  if (!chosen) throw new Error(`Node "${node.path}" has no component of type "${type}"${index ? ` at index ${index}` : ''}.`)
+  const data = chosen.value as Record<string, Json> | undefined
+  const component = (await ctx.bridge.request('scene', 'query-component', data?.uuid?.value)) as { value?: Record<string, Json> } | null
+  if (!component?.value) throw new Error(`Cannot inspect "${type}" on "${node.path}".`)
+  const fields = Object.entries(component.value).filter(([name, entry]) =>
+    isJson(entry) && (args.all === true || (entry.visible !== false && !name.startsWith('_'))))
+  return { node: node.path, type, index, enabled: data?.enabled?.value ?? true, fields }
+}
+
+const inspectorNames = new Map([['Number', 'number'], ['Float', 'number'], ['Integer', 'number'], ['Boolean', 'boolean'], ['String', 'string']])
+const inspectorType = (entry: Json): string => {
+  const raw = String(entry.type ?? 'unknown')
+  const values = Array.isArray(entry.enumList) ? entry.enumList.filter(isJson).map(item => item.value)
+    .filter(value => typeof value === 'number' || typeof value === 'string') : []
+  const type = values.length && values.length <= 40 ? values.map(value => JSON.stringify(value)).join(' | ')
+    : inspectorNames.get(raw) ?? (raw === 'Enum' ? 'number' : /^[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)*$/.test(raw) ? raw : 'unknown')
+  return entry.isArray ? `Array<${type}>` : type
+}
+
+const inspectSchema = {
+  type: 'object' as const,
+  properties: { ...TARGET, all: { type: 'boolean', description: 'Include hidden/internal fields.' } },
+  required: ['type'],
+  additionalProperties: false as const,
+}
+
 export const componentTools: ToolDef[] = [
+  {
+    name: 'component_schema',
+    description: 'Get TypeScript properties of one attached component, including enums and readonly flags, without values.',
+    inputSchema: inspectSchema,
+    handler: async (args, ctx) => {
+      const { type, fields } = await inspect(args, ctx)
+      const members = fields.map(([name, field]) =>
+        `${field.readonly ? 'readonly ' : ''}${JSON.stringify(name)}: ${inspectorType(field)}`)
+      return { type, definition: `type Properties = { ${members.join(', ')} }` }
+    },
+  },
   {
     name: 'component_dump',
     description:
       'Inspect component properties, types, values, enum choices and read-only flags.',
-    inputSchema: {
-      type: 'object',
-      properties: { ...TARGET, all: { type: 'boolean', description: 'Also list hidden/internal properties (default false).' } },
-      required: ['type'],
-      additionalProperties: false,
-    },
+    inputSchema: inspectSchema,
     handler: async (args, ctx) => {
-      const type = requireString(args, 'type')
-      const node = (await call(ctx, 'getNode', defined({ uuid: optionalString(args, 'uuid'), path: optionalString(args, 'path') }))) as { uuid: string; path: string }
-      const dump = (await ctx.bridge.request('scene', 'query-node', node.uuid)) as { __comps__?: Json[] } | null
-      const matches = (dump?.__comps__ ?? []).filter((comp) => comp['type'] === type)
-      const index = optionalNumber(args, 'index') ?? 0
-      const chosen = matches[index]
-      if (!chosen) throw new Error(`Node "${node.path}" has no component of type "${type}"${index ? ` at index ${index}` : ''}.`)
-      const uuid = ((chosen['value'] as Json | undefined)?.['uuid'] as Json | undefined)?.['value']
-      const component = (await ctx.bridge.request('scene', 'query-component', uuid)) as { value?: Record<string, Json> } | null
-      const all = args['all'] === true
-      const properties = Object.entries(component?.value ?? {})
-        .filter(([name, entry]) => isJson(entry) && (all || (entry['visible'] !== false && !name.startsWith('_'))))
-        .map(([name, entry]) => dumpProperty(name, entry))
-      const enabled = (((chosen['value'] as Json | undefined)?.['enabled'] as Json | undefined)?.['value'] ?? true) as boolean
-      return { node: node.path, type, index, enabled, properties }
+      const { fields, ...target } = await inspect(args, ctx)
+      return { ...target, properties: fields.map(([name, entry]) => dumpProperty(name, entry)) }
     },
   },
   {

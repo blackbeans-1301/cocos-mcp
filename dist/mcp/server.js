@@ -129,7 +129,8 @@ const startMcpHttp = async (ctx, options) => {
         let client;
         try {
             const initializing = typeof parsed === 'object' && parsed !== null && 'method' in parsed && parsed.method === 'initialize';
-            client = initializing ? (0, index_js_1.createToolSession)(ctx, new URLSearchParams(query)) : existing ?? ctx;
+            client = initializing || (!existing && query)
+                ? (0, index_js_1.createToolSession)(ctx, new URLSearchParams(query)) : existing ?? ctx;
         }
         catch (err) {
             sendJson(res, 400, (0, protocol_js_1.invalidRequest)(err instanceof Error ? err.message : String(err)));

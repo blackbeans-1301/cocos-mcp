@@ -156,7 +156,8 @@ export const startMcpHttp = async (ctx: ToolContext, options: McpHttpOptions): P
     let client: ToolContext
     try {
       const initializing = typeof parsed === 'object' && parsed !== null && 'method' in parsed && parsed.method === 'initialize'
-      client = initializing ? createToolSession(ctx, new URLSearchParams(query)) : existing ?? ctx
+      client = initializing || (!existing && query)
+        ? createToolSession(ctx, new URLSearchParams(query)) : existing ?? ctx
     } catch (err) {
       sendJson(res, 400, invalidRequest(err instanceof Error ? err.message : String(err)))
       return

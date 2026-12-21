@@ -92,7 +92,9 @@ export const handleMessage = async (
           protocolVersion: negotiateProtocolVersion(raw['params']),
           capabilities: { tools: {} },
           serverInfo,
-          instructions: INSTRUCTIONS,
+          instructions: ctx.codeOnly
+            ? 'Use search_tools and get_tool_definition, then execute_code with synchronous tools.name(args). Return only the fields needed.'
+            : INSTRUCTIONS,
         }),
         newSessionId: newSessionId(),
       }
@@ -112,6 +114,9 @@ export const handleMessage = async (
       const params = isRecord(raw['params']) ? raw['params'] : {}
       const name = params['name']
       if (typeof name !== 'string') return { body: failure(id, INVALID_PARAMS, '"name" is required.') }
+      if (ctx.codeOnly && !visibleTools(ctx).some(tool => tool.name === name)) {
+        return { body: failure(id, INVALID_PARAMS, 'Code profile requires execute_code. Use search_tools to discover available operations.') }
+      }
       try {
         const called = await callTool(name, params['arguments'], ctx)
         if ('toolError' in called) {

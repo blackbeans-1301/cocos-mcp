@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.defined = exports.optionalEnum = exports.optionalObject = exports.optionalArray = exports.optionalBoolean = exports.optionalNumber = exports.optionalString = exports.requireString = exports.asObject = exports.ToolInputError = exports.JSON_VALUE = exports.resultMode = exports.MODE = exports.sceneOperation = void 0;
+exports.defined = exports.optionalEnum = exports.optionalObject = exports.optionalArray = exports.optionalBoolean = exports.optionalNumber = exports.optionalString = exports.requireString = exports.asObject = exports.ToolInputError = exports.JSON_VALUE = exports.projection = exports.projectionSchema = exports.resultMode = exports.MODE = exports.sceneOperation = void 0;
 /** Both dispatch paths validate and normalize arguments with the same function. */
 const sceneOperation = (method, prepare) => ({
     operation: { method, prepare },
@@ -16,6 +16,20 @@ exports.sceneOperation = sceneOperation;
 exports.MODE = { type: 'string', enum: ['summary', 'full'] };
 const resultMode = (args) => (0, exports.defined)({ mode: (0, exports.optionalEnum)(args, 'mode', ['summary', 'full']) });
 exports.resultMode = resultMode;
+const projectionSchema = (fields) => ({
+    fields: { type: 'array', items: { type: 'string', enum: fields }, minItems: 1, uniqueItems: true },
+    countOnly: { type: 'boolean', description: 'Count every match, ignoring pagination.' },
+});
+exports.projectionSchema = projectionSchema;
+const projection = (args, allowed) => {
+    const fields = (0, exports.optionalArray)(args, 'fields');
+    if (fields && (!fields.length || new Set(fields).size !== fields.length ||
+        fields.some(name => typeof name !== 'string' || !allowed.includes(name)))) {
+        throw new ToolInputError(`Choose distinct fields from: ${allowed.join(', ')}.`);
+    }
+    return (0, exports.defined)({ fields: fields, countOnly: (0, exports.optionalBoolean)(args, 'countOnly') });
+};
+exports.projection = projection;
 /**
  * Schema of a free-form JSON value. The explicit type list matters: some clients treat a property with no `type`
  * as a string and send `null` or `[1, 2]` as text.

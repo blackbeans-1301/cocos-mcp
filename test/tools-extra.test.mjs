@@ -82,6 +82,8 @@ test('asset_query hides sub-assets unless a type is asked for, and honours limit
   const typed = ok(await callTool('asset_query', { type: 'cc.SpriteFrame' }, ctx))
   assert.equal(typed.total, 3, 'a type query keeps sub-assets (spriteFrames only exist as sub-assets)')
   const cut = ok(await callTool('asset_query', { limit: 1 }, ctx))
+  assert.deepEqual(ok(await callTool('asset_query', { fields: ['uuid'], limit: 1 }, ctx)).assets, [{ uuid: 'a' }])
+  assert.deepEqual(ok(await callTool('asset_query', { countOnly: true, limit: 1 }, ctx)), { count: 2 })
   assert.deepEqual([cut.returned, cut.truncated], [1, true])
 })
 
@@ -250,6 +252,11 @@ test('component_dump flattens the editor dump into settable values', async () =>
     },
   })
   const out = ok(await callTool('component_dump', { path: 'Canvas', type: 'GameManager' }, ctx))
+  const schema = ok(await callTool('component_schema', { path: 'Canvas', type: 'GameManager' }, ctx))
+  assert.match(schema.definition, /"targetScore": number/)
+  assert.match(schema.definition, /"mode": 1 \| 2/)
+  assert.match(schema.definition, /"frames": Array<cc.SpriteFrame>/)
+  assert.doesNotMatch(schema.definition, /node-9|_hidden|internal|clip|f1/)
   assert.equal(out.enabled, false)
   const by = Object.fromEntries(out.properties.map((p) => [p.name, p]))
   assert.deepEqual(Object.keys(by).sort(), ['bgm', 'frames', 'mode', 'target', 'targetScore'])

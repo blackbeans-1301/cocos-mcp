@@ -1,6 +1,6 @@
 {
   "name": "ccreator-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "title": "i18n:ccreator-mcp.title",
   "package_version": 2,
   "description": "i18n:ccreator-mcp.description",
@@ -26,7 +26,7 @@
   "main": "./dist/main.js",
   "editor": "^3.8.3",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/bundle-quickjs.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test test/*.mjs",
     "clean": "rimraf dist",
@@ -105,7 +105,10 @@
     }
   },
   "devDependencies": {
+    "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
     "@types/node": "^22.0.0",
+    "esbuild": "0.28.2",
+    "quickjs-emscripten-core": "0.32.0",
     "rimraf": "^6.0.1",
     "typescript": "^5.9.0"
   }

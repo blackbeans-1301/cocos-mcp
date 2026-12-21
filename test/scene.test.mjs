@@ -105,6 +105,50 @@ test('pagination and result mode reject invalid inputs before IPC', async () => 
   assert.equal(ipc.length, 0)
 })
 
+test('projection selects only requested fields, countOnly includes matches beyond the page', async () => {
+  const { run, call, panel, a, b } = fixture()
+  const options = { uuid: panel.uuid, name: 'Icon', maxNodes: 1 }
+  assert.deepEqual(await run('node_find', { ...options, fields: ['uuid'] }),
+    { nodes: [{ uuid: a.uuid }], hasMore: true, nextCursor: 1 })
+  assert.deepEqual(await run('node_find', { ...options, fields: ['name', 'rotation'], cursor: 1 }),
+    { nodes: [{ name: b.name, rotation: b.eulerAngles }], hasMore: false })
+  assert.deepEqual(await run('node_find', { ...options, cursor: 1, countOnly: true }), { count: 2 })
+  assert.deepEqual(await run('node_tree', { mode: 'full', maxDepth: 1, countOnly: true }), { count: 3 })
+  for (const fields of [['__proto__'], ['name', 'name'], [], ['unknown']]) await assert.rejects(call('node_tree', { fields }))
+})
+
+test('batch references resolve nested paths, retain values during summary and reject grouped undo', async () => {
+  const { run, call, ipc, a } = fixture()
+  const calls = [
+    { tool: 'node_find', args: { name: 'IconA', fields: ['uuid'] } },
+    { tool: 'node_set_transform', args: { uuid: { $ref: '0.nodes.0.uuid' }, layer: 7 } },
+    { tool: 'node_get', args: { uuid: { $ref: '1.uuid' } } },
+  ]
+  await assert.rejects(call('batch', { groupUndo: true, calls }), /separate undo/)
+  assert.deepEqual(ipc, [])
+  const full = await run('batch', { calls })
+  assert.equal(full.results[2].result.layer, 7)
+  assert.equal(a.layer, 7)
+  assert.deepEqual(await run('batch', { calls, responseMode: 'summary' }), { ok: true, completed: 3, failed: 0, remaining: 0 })
+  const bad = ['5.uuid', '0.nodes.5.uuid', '0.constructor', '3.uuid'].map(path => ({ tool: 'node_get', args: { uuid: { $ref: path } } }))
+  const failed = await run('batch', { calls: [calls[0], ...bad], stopOnError: false })
+  assert.equal(failed.failed, 4)
+  assert.match(failed.results[4].error, /failed earlier call/)
+})
+
+test('Code Mode can discover targets and group their edits into one recording', async () => {
+  const { run, ipc, a, b, outside } = fixture()
+  const result = await run('execute_code', {
+    code: `const { nodes } = tools.node_find({ path: input.path, name: "Icon", fields: ["uuid"] })
+      const calls = nodes.map(({uuid}) => ({tool: "node_set_transform", args: {uuid, layer: 4}}))
+      return tools.batch({calls, groupUndo: true, responseMode: "summary"}).completed`,
+    allowWrites: true, input: { path: 'Panel' }, timeoutMs: 20000,
+  })
+  assert.equal(result, 2)
+  assert.deepEqual([a.layer, b.layer, outside.layer], [4, 4, 1])
+  assert.equal(ipc.filter(v => v[0] === 'begin-recording').length, 1)
+})
+
 test('multi-property edits resolve once, preserve partial writes and finish one undo record', async () => {
   const { a, component, ipc, run, call } = fixture()
   const target = { uuid: a.uuid, type: 'X' }

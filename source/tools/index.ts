@@ -13,6 +13,7 @@ import { assetTools } from './asset-tools.js'
 import { scriptTools } from './script-tools.js'
 import { buildTools } from './build-tools.js'
 import { diagnosticsTools } from './diagnostics-tools.js'
+import { codeAccessible, makeCodeTools } from './code-mode.js'
 
 export { ToolInputError } from './types.js'
 export type { ToolContext, ToolDef, JsonSchema } from './types.js'
@@ -20,6 +21,40 @@ export type { ToolContext, ToolDef, JsonSchema } from './types.js'
 const MAX_BATCH = 50
 
 type Entry = { tool: string; ok: boolean; result?: unknown; error?: string }
+
+// A single-key {"$ref":"0.uuid"} selects a field of an earlier successful result.
+const hasRef = (value: unknown): boolean => {
+  if (!value || typeof value !== 'object') return false
+  if (Array.isArray(value)) return value.some(hasRef)
+  const entries = Object.entries(value)
+  return (entries.length === 1 && entries[0]?.[0] === '$ref') || entries.some(([, v]) => hasRef(v))
+}
+
+// Cap the aggregate expansion of repeated references. Never evaluate references in tool results.
+const resolveRefs = (value: unknown, results: Entry[], budget: { remaining: number }): unknown => {
+  if (Array.isArray(value)) return value.map(v => resolveRefs(v, results, budget))
+  if (!value || typeof value !== 'object') return value
+  const entries = Object.entries(value)
+  if (entries.length === 1 && entries[0]?.[0] === '$ref') {
+    const ref = entries[0][1]
+    if (typeof ref !== 'string' || !/^(0|[1-9]\d*)(\.[^.]+)*$/.test(ref)) throw new ToolInputError('Expected a result reference like 0.uuid.')
+    const [index, ...path] = ref.split('.')
+    const entry = results[Number(index)]
+    if (!entry?.ok) throw new ToolInputError(`Missing or failed earlier call: ${index}`)
+    let selected = entry.result
+    for (const key of path) {
+      if (!selected || typeof selected !== 'object' || !Object.prototype.hasOwnProperty.call(selected, key) ||
+          ['__proto__', 'prototype', 'constructor'].includes(key)) throw new ToolInputError(`Unknown result field: ${ref}`)
+      selected = (selected as Record<string, unknown>)[key]
+    }
+    if (selected === undefined) throw new ToolInputError(`Missing result: ${ref}`)
+    const json = JSON.stringify(selected)
+    budget.remaining -= Buffer.byteLength(json)
+    if (budget.remaining < 0) throw new ToolInputError('Batch references exceed 1 MiB.')
+    return JSON.parse(json)
+  }
+  return Object.fromEntries(entries.map(([k, v]) => [k, resolveRefs(v, results, budget)]))
+}
 
 const toolArgs = (tool: ToolDef | undefined, args: unknown, ctx: ToolContext) => {
   const input = asObject(args)
@@ -35,7 +70,9 @@ const runCalls = async (calls: unknown[], ctx: ToolContext, stopOnError: boolean
     const def = findTool(tool, ctx)
     return { tool, args: toolArgs(def, call['args'], ctx), operation: def?.operation }
   })
-  const canCombine = steps.every(({ operation }) => operation && (groupUndo || isSceneRead(operation.method)))
+  const references = steps.some(step => hasRef(step.args))
+  if (references && groupUndo) throw new ToolInputError('Batch result references require separate undo steps.')
+  const canCombine = !references && steps.every(({ operation }) => operation && (groupUndo || isSceneRead(operation.method)))
   if (groupUndo && !canCombine) {
     throw new ToolInputError('groupUndo supports node_get/tree/find, component_list/get_property, node_set_transform and component_set_property/properties only.')
   }
@@ -52,11 +89,13 @@ const runCalls = async (calls: unknown[], ctx: ToolContext, stopOnError: boolean
     return items.map((item, i) => ({ tool: steps[i]!.tool, ...item }))
   }
   const results: Entry[] = []
+  const budget = { remaining: 1024 * 1024 }
   for (const { tool, args } of steps) {
+    ctx.checkDeadline?.()
     try {
       if (tool === 'batch') throw new ToolInputError('batch cannot be nested.')
-      if (tool === 'manage_tools') throw new ToolInputError('Call manage_tools outside batch.')
-      const outcome = await callTool(tool, args, ctx)
+      if (tool === 'manage_tools' || tool === 'execute_code') throw new ToolInputError(`Call ${tool} outside batch.`)
+      const outcome = await callTool(tool, references ? resolveRefs(args, results, budget) : args, ctx)
       results.push('toolError' in outcome ? { tool, ok: false, error: outcome.toolError } : { tool, ok: true, result: outcome.result })
     } catch (err) {
       results.push({ tool, ok: false, error: err instanceof Error ? err.message : String(err) })
@@ -74,7 +113,7 @@ const batchTool: ToolDef = {
     properties: {
       calls: {
         type: 'array',
-        description: 'Calls to run, in order.',
+        description: 'Ordered calls. Use {"$ref":"0.uuid"} for a prior result field with groupUndo off.',
         items: {
           type: 'object',
           properties: { tool: { type: 'string', description: 'Tool name.' }, args: { type: 'object', description: 'Tool arguments.' } },
@@ -104,7 +143,13 @@ const batchTool: ToolDef = {
   },
 }
 
+const code = makeCodeTools(
+  ctx => enabledTools(ctx).filter(t => !ctx.codeOnly || codeAccessible(t)),
+  (name, args, ctx) => callTool(name, args, ctx),
+)
+
 const groups = {
+  code,
   editor: editorTools, scene: sceneTools, node: nodeTools, component: componentTools,
   prefab: prefabTools, asset: assetTools, script: [...scriptTools, ...diagnosticsTools], build: buildTools,
 }
@@ -138,15 +183,19 @@ const manageTools: ToolDef = {
 
 const core = [batchTool, manageTools]
 export const TOOLS: ToolDef[] = [...Object.values(groups).flat(), ...core]
-export const visibleTools = ({ enabledGroups }: ToolContext): ToolDef[] =>
+const enabledTools = ({ enabledGroups }: ToolContext): ToolDef[] =>
   enabledGroups ? [...Object.entries(groups).flatMap(([name, tools]) => enabledGroups.has(name) ? tools : []), ...core] : TOOLS
+export const visibleTools = (ctx: ToolContext): ToolDef[] =>
+  ctx.codeOnly ? [...code, manageTools] : enabledTools(ctx)
 
 export const createToolSession = (ctx: ToolContext, query: URLSearchParams): ToolContext => {
   const selected = query.get('groups')?.split(',') ?? ctx.enabledGroups ?? groupNames
   for (const name of selected) {
     if (!groupNames.includes(name)) throw new ToolInputError(`Unknown tool group "${name}".`)
   }
-  return { ...ctx, enabledGroups: new Set(selected), fullResults: query.get('mode') === 'full' || !!ctx.fullResults }
+  const profile = query.get('profile')
+  if (profile && profile !== 'code' && profile !== 'default') throw new ToolInputError('Expected profile=code or default.')
+  return { ...ctx, enabledGroups: new Set(selected), fullResults: query.get('mode') === 'full' || !!ctx.fullResults, codeOnly: profile === 'code' }
 }
 
 // Duplicate names would make tools/list ambiguous and the bug hard to see; fail loud at load.
@@ -161,7 +210,7 @@ export const createToolSession = (ctx: ToolContext, query: URLSearchParams): Too
 const groupFor = new Map(Object.entries(groups).flatMap(([group, tools]) => tools.map(tool => [tool.name, group] as const)))
 export const findTool = (name: string, ctx?: ToolContext): ToolDef | undefined => {
   const group = groupFor.get(name)
-  if (group && ctx?.enabledGroups && !ctx.enabledGroups.has(group)) return undefined
+  if (group && ctx?.enabledGroups && !ctx.enabledGroups.has(group) && !(ctx.codeOnly && group === 'code')) return undefined
   return TOOLS.find((tool) => tool.name === name)
 }
 

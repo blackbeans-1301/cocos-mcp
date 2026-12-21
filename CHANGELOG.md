@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0
+
+- Add `?profile=code` for a four-tool catalog, with `search_tools`, `get_tool_definition`,
+  `execute_code` and `manage_tools`. The existing endpoint still exposes the individual tools.
+- Run synchronous workflows in a per-request QuickJS worker. The host limits deadlines,
+  data sizes and tool calls. Writes require `allowWrites: true` and an allowed operation.
+- Select fields or count matches in node and asset queries. Inspect an attached component
+  with `component_schema` for type information without current values.
+- Reference earlier results in sequential batches with `{"$ref":"0.uuid"}`.
+- Inspect, preview and change image, texture, sprite frame, FBX and glTF settings with
+  `asset_import_settings`. Preserve unrelated metadata and reimport once per changed patch.
+
 ## 0.2.0
 
 - **Changed default results.** `node_tree` and `node_find` return short pages. Node edits,
