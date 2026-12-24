@@ -58,7 +58,7 @@ const slides = {
         <img src="${panel}" style="width:330px;display:block">
       </div>
     </div>
-    <div class="foot">Open source · MIT · by AdsCraft</div>`),
+    <div class="foot">Open source · MIT</div>`),
 
   '2-chat': shell(`
     ${brand}

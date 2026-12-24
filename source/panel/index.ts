@@ -96,7 +96,6 @@ export const template = `
 
   <footer class="mcp-footer">
     <span id="editor"></span>
-    <a id="docs" href="https://adscraft.app" target="_blank" rel="noreferrer">adscraft.app ↗</a>
   </footer>
 </div>
 `
@@ -144,7 +143,6 @@ export const style = `
 .mcp-btn-ghost { background: transparent; }
 .mcp-footer { display: flex; align-items: center; justify-content: space-between; margin-top: auto;
   font-size: 12px; color: #9aa3b2; }
-.mcp-footer a { color: #7ea2ff; text-decoration: none; }
 `
 
 /**

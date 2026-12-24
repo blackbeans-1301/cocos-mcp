@@ -1,6 +1,6 @@
 # ccreator-mcp
 
-> by the [AdsCraft](https://adscraft.app) team · MIT licensed
+> MIT licensed
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
@@ -9,9 +9,6 @@ Cursor, Windsurf, …) read and drive the project open in the editor over the
 [Model Context Protocol](https://modelcontextprotocol.io): inspect the scene tree,
 create and edit nodes and components, manage prefabs and assets, run scripts, and
 start builds.
-
-Built by [AdsCraft](https://adscraft.app) — a playable-ads platform for Cocos
-Creator. This extension is a stand-alone tool and does not require AdsCraft.
 
 ```
 AI client  ──HTTP (127.0.0.1)──►  ccreator-mcp (in the editor)  ──►  Cocos Creator 3.8.3 – 3.8.8
@@ -402,4 +399,4 @@ build, check in this order:
 
 ## License
 
-MIT © AdsCraft team. See [LICENSE](./LICENSE).
+MIT. See [LICENSE](./LICENSE).
